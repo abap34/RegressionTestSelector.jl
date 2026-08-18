@@ -1,0 +1,7 @@
+name = "RegressionTestSelector"
+uuid = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+authors = ["abap34 <abap0002@gmail.com>"]
+version = "0.1.0-DEV"
+
+[compat]
+julia = "1.12.2 - 1.13"
