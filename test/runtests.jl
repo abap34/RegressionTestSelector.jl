@@ -8,7 +8,7 @@ using JET
         Aqua.test_all(RegressionTestSelector)
     end
     @testset "Code linting (JET.jl)" begin
-        JET.test_package(RegressionTestSelector; target_defined_modules = true)
+        JET.test_package(RegressionTestSelector)
     end
     # Write your tests here.
 end
