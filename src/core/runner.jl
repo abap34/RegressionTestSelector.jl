@@ -1,6 +1,10 @@
 const ENV_MODE = "RTS_MODE"
 const ENV_TRACE = "RTS_TRACE"
 const ENV_REPORT = "RTS_REPORT"
+# Set to one of `EXPLAIN_ON`, a selection writes for a person, before the
+# test items run, what changed and what each test item used (`explain`).
+const ENV_EXPLAIN = "RTS_EXPLAIN"
+const EXPLAIN_ON = ("1", "true")
 
 const MODE_RECORD = "record"
 const MODE_SELECT = "select"
@@ -80,7 +84,8 @@ Run the test items that the test files declared (`@testitem`), in order,
 each in a module of its own that uses `Test` and the package under test
 (`package_under_test`).  With the environment variables of the mode (see
 `ENV_MODE`), record them, or run only what a change since the recording can
-affect.  Whether no test item that ran failed.
+affect, after writing why when `ENV_EXPLAIN` asks for it.  Whether no test
+item that ran failed.
 
 The test files do not call it: it runs when the process that declared the
 test items exits (`run_at_exit`).  An interactive session, which does not run
@@ -110,10 +115,14 @@ function run_declared()
             end
         elseif mode == MODE_SELECT || mode == MODE_PLAN
             started = time()
-            selection = select(read_trace(ENV[ENV_TRACE]), Target(package), items)
+            trace = read_trace(ENV[ENV_TRACE])
+            target = Target(package)
+            changes = changes_since(trace, target)
+            selection = select(trace, changes, items)
             seconds = time() - started
             report = get(ENV, ENV_REPORT, "")
             isempty(report) || write_report(report, selection, items, seconds)
+            get(ENV, ENV_EXPLAIN, "") in EXPLAIN_ON && explain(stdout, trace, target, items, changes, selection)
             mode == MODE_PLAN && return true
             chosen = Item[item for item in items if selection.decisions[item.name].run]
             @info "RegressionTestSelector: $(length(chosen)) of $(length(items)) test items run" selection.scope selection.reason

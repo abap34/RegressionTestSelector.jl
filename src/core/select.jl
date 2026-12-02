@@ -45,13 +45,20 @@ struct MethodChanges
     added::Vector{Pair{String,Method}}
 end
 
-function method_changes(trace::Trace, t::Target, names::Names)
-    now = Dict{String,Method}()
-    for m in own_methods(t)
-        key = method_key(names, m)
-        haskey(now, key) && return "two methods of the package have the signature $key"
-        now[key] = m
-    end
+"""
+    methods_by_key(t, names) -> Dict{String,Vector{Method}}
+
+The methods of the package `t` as it is loaded now, by name
+(`method_key`): two methods may have the same name.
+"""
+function methods_by_key(t::Target, names::Names)
+    out = Dict{String,Vector{Method}}()
+    foreach(m -> push!(get!(Vector{Method}, out, method_key(names, m)), m), own_methods(t))
+    return out
+end
+
+# How the methods `now`, by name, differ from the recorded ones.
+function method_changes(trace::Trace, names::Names, now::Dict{String,Method})
     changed = Set{Int}()
     for (id, r) in enumerate(trace.methods)
         m = get(now, r.key, nothing)
@@ -106,14 +113,31 @@ end
 """
     Changes
 
-Everything that changed since the recording that a test item may depend on.
+Everything that changed since the recording that a test item may depend on:
+the types (`types`) and what they touch in the recording (`touched`); the
+methods, and the recorded call signatures that an added method may take
+over (`reached`); the names whose export changed (`exported`), with a
+pattern for the code of a test item that names one (`exports`).  `reason`
+is set, and the rest is empty, when a change is one that the selection does
+not follow: every test item runs (`unfollowed`).
 """
 struct Changes
+    reason::Union{Nothing,String}
+    types::TypeChanges
     methods::MethodChanges
     reached::Set{Int}
     touched::Touched
+    exported::Vector{String}
     exports::Union{Nothing,Regex}
 end
+
+"""
+    unfollowed(reason) -> Changes
+
+A change that the selection does not follow, for `reason`: every test item runs.
+"""
+unfollowed(reason::String) = Changes(reason, TypeChanges(), MethodChanges(Set{Int}(), Pair{String,Method}[]), Set{Int}(),
+    Touched(), String[], nothing)
 
 # Why the test item runs, or "".
 function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code::String, c::Changes)
@@ -124,11 +148,11 @@ function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code
     i = findfirst(in(c.methods.changed), r.methods)
     if i !== nothing
         m = trace.methods[r.methods[i]]
-        return string("uses a changed method: ", m.key, " (", m.file, ":", m.line, ")")
+        return string("uses a changed method: ", call_text(m.key), " (", m.file, ":", m.line, ")")
     end
     any(in(c.reached), r.signatures) && return "its calls may reach an added method"
     i = findfirst(in(c.touched.methods), r.methods)
-    i === nothing || return string("uses a method that reads a changed type: ", trace.methods[r.methods[i]].key)
+    i === nothing || return string("uses a method that reads a changed type: ", call_text(trace.methods[r.methods[i]].key))
     any(in(c.touched.signatures), r.signatures) && return "its calls involve a changed type"
     names_type = c.touched.code
     names_type !== nothing && occursin(names_type, code) && return "its code names a name that a changed type reaches"
@@ -158,31 +182,47 @@ function run_all_reason(trace::Trace, t::Target, now::Vector{Definition})
 end
 
 """
-    select(trace, t, items) -> Selection
+    changes_since(trace, t) -> Changes
 
-Which of `items` a run of the package as it is loaded now has to run, given
-the recording `trace`.
+What changed in the package as it is loaded now since the recording
+`trace`.  When a change is one that the selection does not follow, only
+why (`unfollowed`).
 """
-function select(trace::Trace, t::Target, items::Vector{Item})
+function changes_since(trace::Trace, t::Target)
     now = with_type_names(t, package_sources(t).definitions)
     reason = run_all_reason(trace, t, now)
-    reason === nothing || return select_all(items, reason)
+    reason === nothing || return unfollowed(reason)
     types = type_changes(trace, t, now)
-    types.reason === nothing || return select_all(items, types.reason)
+    types.reason === nothing || return unfollowed(types.reason)
     names = Names(t)
-    methods = method_changes(trace, t, names)
-    methods isa String && return select_all(items, methods)
+    by_key = methods_by_key(t, names)
+    clash = findfirst(ms -> length(ms) > 1, by_key)
+    clash === nothing || return unfollowed("two methods of the package have the signature $clash")
+    methods = method_changes(trace, names, Dict(key => only(ms) for (key, ms) in by_key))
     touch = touched(trace, types)
     for id in trace.loaded
         (id in methods.changed || id in touch.methods) || continue
-        return select_all(items, "a method that may have run when the package loaded changed or reads a changed type: $(trace.methods[id].key)")
+        return unfollowed("a method that may have run when the package loaded changed or reads a changed type: " *
+                          call_text(trace.methods[id].key))
     end
     for (key, m) in methods.added
-        always_involved(t, m.sig) || return select_all(items, "a method that can be called without a type of the package was added: $key")
+        always_involved(t, m.sig) ||
+            return unfollowed("a method that can be called without a type of the package was added: " * call_text(key))
     end
     exported = changed_exports(trace, now)
-    changes = Changes(methods, reached_signatures(trace, names, methods.added), touch,
+    return Changes(nothing, types, methods, reached_signatures(trace, names, methods.added), touch, exported,
         isempty(exported) ? nothing : names_pattern(exported, false))
+end
+
+"""
+    select(trace, changes, items) -> Selection
+
+Which of `items` a run of the package as it is loaded now has to run, given
+the recording `trace` and what changed since it (`changes_since`): every
+one, when a change is one that the selection does not follow.
+"""
+function select(trace::Trace, changes::Changes, items::Vector{Item})
+    changes.reason === nothing || return select_all(items, changes.reason)
     snippets = snippet_texts(items)
     recorded = Dict(r.name => r for r in trace.items)
     decisions = Dict{String,Decision}()

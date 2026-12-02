@@ -152,41 +152,150 @@ function regenerate!(g::EdgeGraph)
 end
 
 """
-    closure(g, roots) -> Set{Int}
+    closure(g, roots) -> Vector{Pair{Int,Int}}
 
-The nodes that `roots` reach over the edges.
+The nodes that `roots` reach over the edges, nearest first, each with the
+node from which the edges first reached it (0 for a root).
 """
 function closure(g::EdgeGraph, roots::Vector{Core.MethodInstance})
-    seen = Set{Int}()
-    work = Int[]
+    from = Dict{Int,Int}()
+    order = Pair{Int,Int}[]
     for mi in roots
         i = graph_node!(g, mi)
-        i in seen || (push!(seen, i); push!(work, i))
+        haskey(from, i) || (from[i] = 0; push!(order, i => 0))
     end
-    while !isempty(work)
-        i = pop!(work)
+    k = 0
+    while k < length(order)
+        k += 1
+        i = first(order[k])
         decode!(g, i)
         for j in g.out[i]
-            j in seen || (push!(seen, j); push!(work, j))
+            haskey(from, j) || (from[j] = i; push!(order, j => i))
         end
     end
-    return seen
+    return order
+end
+
+"""
+    Reached
+
+How a test item reached a method of the package: from the code of the
+method of the package `from`, over the edges, past `through` nodes of other
+modules in between; or, when `from` is nothing, from its own code or what
+its run dispatched, past `through` such nodes.
+"""
+struct Reached
+    from::Union{Nothing,Method}
+    through::Int
 end
 
 """
     Uses
 
 What a test item uses: the methods of the package that its closure reaches,
-and the involved signatures that its code resolved.
+with how it reached each, and the involved signatures that its code
+resolved.
 """
 struct Uses
-    methods::Set{Method}
+    methods::IdDict{Method,Reached}
     # By identity: comparing types for equality would ask the subtyping
     # algorithm, which is most of the time of a recording.
     signatures::Base.IdSet{Any}
 end
 
-Uses() = Uses(Set{Method}(), Base.IdSet{Any}())
+# Whether a node of the graph (a method instance, a method, or the module
+# of top-level code) is code of the tests.
+test_code(@nospecialize(_)) = false
+test_code(mi::Core.MethodInstance) = test_code(mi.def)
+test_code(m::Method) = test_module(m.module)
+test_code(m::Module) = test_module(m)
+
+# The method of the node `i` when it is a method of the package, or nothing.
+function own_node_method(g::EdgeGraph, i::Int)
+    m = graph_method(g.nodes[i])
+    return m !== nothing && own_method(g.target, m) ? m : nothing
+end
+
+# The nodes of other modules between the node `i` and what the run
+# dispatched, up the nodes `from` which the closure first reached each; a
+# method of the package or the code of the tests ends the way up.
+function outside_nodes(g::EdgeGraph, from::Dict{Int,Int}, i::Int)
+    n = 0
+    p = from[i]
+    while p != 0 && own_node_method(g, p) === nothing && !test_code(g.nodes[p])
+        n += 1
+        p = from[p]
+    end
+    return n
+end
+
+# Whether `m` is `p` or one that `p` was placed under, in `placed`.
+function placed_above(placed::IdDict{Method,Reached}, m::Method, p::Method)
+    while true
+        p === m && return true
+        r = get(placed, p, nothing)
+        (r === nothing || r.from === nothing) && return false
+        p = something(r.from)
+    end
+end
+
+"""
+    reached_methods(g, order) -> IdDict{Method,Reached}
+
+How a test item reached each method of the package among the nodes `order`
+of its closure (`closure`).  A method is reached from the nearest method of
+the package whose code leads to it over the edges, past nodes of other
+modules but not code of the tests; else from the test item.  The dispatch
+cache also holds the calls that compiled code makes, so that the edges
+place under its caller a method that the run seems to have dispatched.  A
+method is placed under another only where that makes no cycle, the methods
+farthest from what the run dispatched first.
+"""
+function reached_methods(g::EdgeGraph, order::Vector{Pair{Int,Int}})
+    own = Dict{Int,Method}()
+    position = IdDict{Method,Int}()       # where each method first appears in `order`
+    for (k, (i, _)) in enumerate(order)
+        m = own_node_method(g, i)
+        m === nothing && continue
+        own[i] = m
+        haskey(position, m) || (position[m] = k)
+    end
+    # Every other node that a method of the package leads to, with the
+    # nearest such method's node and the nodes of other modules up to it.
+    label = Dict{Int,Pair{Int,Int}}()
+    queue = Int[i for (i, _) in order if haskey(own, i)]
+    k = 0
+    while k < length(queue)
+        k += 1
+        i = queue[k]
+        source, n = get(label, i, i => 0)
+        for j in g.out[i]
+            (haskey(own, j) || haskey(label, j) || test_code(g.nodes[j])) && continue
+            label[j] = source => n + 1
+            push!(queue, j)
+        end
+    end
+    # The methods whose code leads to each method, with the nodes between.
+    callers = IdDict{Method,Vector{Pair{Method,Int}}}()
+    for (i, _) in order
+        source, n = haskey(own, i) ? (i => 0) : get(label, i, 0 => 0)
+        source == 0 && continue
+        for j in g.out[i]
+            m = get(own, j, nothing)
+            (m === nothing || m === own[source]) && continue
+            push!(get!(Vector{Pair{Method,Int}}, callers, m), own[source] => n)
+        end
+    end
+    from = Dict(order)
+    placed = IdDict{Method,Reached}()
+    for m in sort!(collect(keys(position)); by=m -> position[m], rev=true)
+        candidates = sort!(get(callers, m, Pair{Method,Int}[]); by=c -> (last(c), position[first(c)]))
+        c = findfirst(c -> !placed_above(placed, m, first(c)), candidates)
+        placed[m] = c === nothing ? Reached(nothing, outside_nodes(g, from, first(order[position[m]]))) :
+                    Reached(first(candidates[c]), last(candidates[c]))
+    end
+    return placed
+end
 
 """
     uses(g, dispatched) -> Uses
@@ -194,16 +303,15 @@ Uses() = Uses(Set{Method}(), Base.IdSet{Any}())
 What the calls in `dispatched` lead to over the edges.
 """
 function uses(g::EdgeGraph, d::Dispatched)
-    u = Uses()
-    for i in closure(g, d.instances)
-        union!(u.signatures, g.signatures[i])
-        m = graph_method(g.nodes[i])
-        m !== nothing && own_method(g.target, m) && push!(u.methods, m)
+    order = closure(g, d.instances)
+    signatures = Base.IdSet{Any}()
+    for (i, _) in order
+        union!(signatures, g.signatures[i])
     end
     for sig in d.signatures
-        involved(g.target, sig) && push!(u.signatures, sig)
+        involved(g.target, sig) && push!(signatures, sig)
     end
-    return u
+    return Uses(reached_methods(g, order), signatures)
 end
 
 """

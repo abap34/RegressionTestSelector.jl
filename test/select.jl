@@ -2,7 +2,7 @@
     # A recording of one test item `i`, which used the method 1 and the call
     # signature 1, and passed.
     recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip,
-        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [1], [:S], "@test f(x) == 1")
+        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], "@test f(x) == 1")
     trace_with(r) = R.Trace("", String[], R.Definition[], R.Binding[],
         [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"])], Int[],
         [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict(:S => "x = 1"),
@@ -11,8 +11,8 @@
     code = R.item_code(Dict(:S => "x = 1"), [:S], "@test f(x) == 1")
     changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=nothing,
         exports=nothing) =
-        R.Changes(R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
-            R.Touched(Set(touched_methods), Set(touched_signatures), types), exports)
+        R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
+            R.Touched(Set(touched_methods), Set(touched_signatures), types), String[], exports)
     why(c; r=recorded(), item=test_item(), code=code) = R.why_runs(trace_with(r), r, item, code, c)
 end
 
@@ -43,10 +43,10 @@ end
     @test why(none; code=R.item_code(Dict(:S => "x = 2"), [:S], "@test f(x) == 1")) == "its code changed"
     @test why(none; r=recorded(passed=false)) == "failed in the recorded run"
     @test why(none; item=test_item(noskip=true)) == "@noskip"
-    @test startswith(why(changes(changed=[1])), "uses a changed method: Tuple{typeof(P.f), P.T} (src/P.jl:3)")
+    @test startswith(why(changes(changed=[1])), "uses a changed method: P.f(::P.T) (src/P.jl:3)")
     @test why(changes(changed=[2])) == ""       # a method that it did not use
     @test why(changes(reached=[1])) == "its calls may reach an added method"
-    @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type: Tuple{typeof(P.f), P.T}"
+    @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type: P.f(::P.T)"
     @test why(changes(touched_signatures=[1])) == "its calls involve a changed type"
     @test why(changes(types=R.names_pattern(["f"], false))) == "its code names a name that a changed type reaches"
     @test why(changes(types=R.names_pattern(["g"], false))) == ""
@@ -56,12 +56,20 @@ end
     @test startswith(why(changes(changed=[1], touched_methods=[1])), "uses a changed method")
 end
 
-@testitem "a selection that runs everything says why for every test item" setup=[Package] begin
+@testitem "a selection that runs everything says why for every test item" setup=[Package, Decisions] begin
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a", "b")]
-    s = R.select_all(items, "because")
-    @test s.scope === :all && s.reason == "because"
-    @test all(d -> d.run && d.why == "because", values(s.decisions))
-    @test sort!(collect(keys(s.decisions))) == ["a", "b"]
+    # Directly, and for a change that the selection does not follow, also
+    # where nothing else changed.
+    for s in (R.select_all(items, "because"), R.select(trace_with(recorded()), R.unfollowed("because"), items))
+        @test s.scope === :all && s.reason == "because"
+        @test all(d -> d.run && d.why == "because", values(s.decisions))
+        @test sort!(collect(keys(s.decisions))) == ["a", "b"]
+    end
+    u = R.unfollowed("because")
+    @test u.reason == "because" && isempty(u.methods.changed) && isempty(u.methods.added) && isempty(u.reached)
+    @test isempty(u.types) && isempty(u.exported) && u.exports === nothing
+    # Without a reason, the same test items are decided one by one.
+    @test R.select(trace_with(nothing), changes(), items).scope === :some
 end
 
 @testitem "the report of a selection" setup=[Package] begin

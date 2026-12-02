@@ -1,4 +1,4 @@
-const TRACE_VERSION = "3"
+const TRACE_VERSION = "4"
 
 module Tag
 const VERSION = "V"
@@ -46,7 +46,11 @@ end
 
 A test item in the recorded run: its outcome, the methods and call
 signatures that it used, the snippets that it names and its body (as code
-without line numbers).
+without line numbers).  For each of its methods, how the edges first
+reached it (`Reached`): from the method `parents[k]` (0: from the code of
+the test item, or from what its run dispatched), past `through[k]` nodes of
+the graph of edges in other modules (specializations, not methods: two of
+one method count twice).
 """
 struct RecordedItem
     name::String
@@ -55,6 +59,8 @@ struct RecordedItem
     noskip::Bool
     outcome::Outcome
     methods::Vector{Int}
+    parents::Vector{Int}
+    through::Vector{Int}
     signatures::Vector{Int}
     setup::Vector{Symbol}
     body::String
@@ -125,7 +131,8 @@ function write_trace(path::AbstractString, t::Trace)
         for i in t.items
             o = i.outcome
             write_line(io, Tag.ITEM, field(i.name), field(i.file), i.line, i.noskip, o.passes, o.fails, o.errors,
-                o.broken, o.seconds, ids(i.methods), ids(i.signatures), field(list(i.setup)), field(i.body))
+                o.broken, o.seconds, ids(i.methods), ids(i.signatures), field(list(i.setup)), field(i.body),
+                ids(i.parents), ids(i.through))
         end
         foreach(((phase, seconds),) -> write_line(io, Tag.TIMING, field(phase), seconds), t.timing)
     end
@@ -168,7 +175,8 @@ function read_trace(path::AbstractString)
         elseif tag == Tag.ITEM
             outcome = Outcome(parse(Int, f[6]), parse(Int, f[7]), parse(Int, f[8]), parse(Int, f[9]), parse(Float64, f[10]))
             push!(items, RecordedItem(unfield(f[2]), unfield(f[3]), parse(Int, f[4]), parse(Bool, f[5]), outcome,
-                read_ids(f[11]), read_ids(f[12]), Symbol.(read_list(unfield(f[13]))), unfield(f[14])))
+                read_ids(f[11]), read_ids(f[15]), read_ids(f[16]), read_ids(f[12]), Symbol.(read_list(unfield(f[13]))),
+                unfield(f[14])))
         elseif tag == Tag.TIMING
             push!(timing, unfield(f[2]) => parse(Float64, f[3]))
         else

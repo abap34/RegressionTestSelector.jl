@@ -20,9 +20,9 @@ end
         R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10, [R.UNKNOWN_REFS])]
     signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}"),
         R.RecordedSignature(R.CONSTRUCTOR, "Type{Pkg.T}", "Tuple{Type{Pkg.T}, Int64}")]
-    items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [2], [:Setup, :More],
-            "@test f(T(1)) == 1\n@test true"),
-        R.RecordedItem("noskip", "test/b.jl", 1, true, R.Outcome(0, 0, 1, 0, 1.5), Int[], Int[], Symbol[], "")]
+    items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
+            [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true"),
+        R.RecordedItem("noskip", "test/b.jl", 1, true, R.Outcome(0, 0, 1, 0, 1.5), Int[], Int[], Int[], Int[], Symbol[], "")]
     t = R.Trace("1.15.0-DEV abc", ["Random 1.11.0", "Test -"], definitions, bindings, methods, [2],
         signatures, Dict(:Setup => "const X = 1", :More => "y = 2"), items, ["preparing" => 0.5, "finishing" => 0.125])
     mktempdir() do dir
@@ -39,8 +39,10 @@ end
         @test back.loaded == [2]
         @test [(s.kind, s.callee, s.text) for s in back.signatures] == [(s.kind, s.callee, s.text) for s in signatures]
         @test back.snippets == t.snippets
-        @test [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.signatures, i.setup, i.body) for i in back.items] ==
-              [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.signatures, i.setup, i.body) for i in items]
+        @test [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body)
+               for i in back.items] ==
+              [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body)
+               for i in items]
         @test back.timing == t.timing
         @test R.trace_version(path) == R.TRACE_VERSION
     end

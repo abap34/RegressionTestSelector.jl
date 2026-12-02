@@ -159,6 +159,55 @@ end
     end
 end
 
+@noskip @testitem "a recording keeps how the edges reached each method, and an explanation draws it" setup=[Package, Processes] begin
+    # `describe` calls `name` and `size_of` in its own code; `total` reaches
+    # `size_of` past the code of `sum` in Base.
+    source = """
+        export describe, total
+        name(x) = "x"
+        size_of(x) = x
+        describe(x) = string(name(x), size_of(x))
+        total(xs) = sum(size_of, xs)
+        """
+    tests = """
+        @testitem "describe" begin
+            @test describe(1) == "x1"
+        end
+        @testitem "total" begin
+            @test total([1, 2]) == 3
+        end
+        """
+    mktempdir() do dir
+        pkg = fixture(dir, "ReachedEdges", source, tests)
+        trace = joinpath(dir, "trace.tsv")
+        recorded = record!(pkg, trace)
+        @test recorded.ok
+        recorded.ok || (@info "recording failed" recorded.output; return)
+        t = R.read_trace(trace)
+        # Each method as a call, with the one that it was reached from ("" for the run) and the nodes of other modules between.
+        reached(r) = Dict(R.call_text(t.methods[m].key) => (p == 0 ? "" : R.call_text(t.methods[p].key), n)
+                          for (m, p, n) in zip(r.methods, r.parents, r.through))
+        describe, total = reached(t.items[1]), reached(t.items[2])
+        @test describe["ReachedEdges.describe(::Any)"] == ("", 0)
+        @test describe["ReachedEdges.name(::Any)"] == ("ReachedEdges.describe(::Any)", 0)
+        @test describe["ReachedEdges.size_of(::Any)"] == ("ReachedEdges.describe(::Any)", 0)
+        @test total["ReachedEdges.total(::Any)"] == ("", 0)
+        @test first(total["ReachedEdges.size_of(::Any)"]) == "ReachedEdges.total(::Any)"
+        @test last(total["ReachedEdges.size_of(::Any)"]) > 0
+        # A change of `size_of` reaches both test items, along those ways.
+        edit!(pkg, "src/ReachedEdges.jl", "size_of(x) = x" => "size_of(x) = x + 0")
+        explained = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace, R.ENV_EXPLAIN => "1")
+        @test explained.ok
+        lines = split(explained.output, '\n')
+        @test any(l -> occursin(r"^    methods     ReachedEdges\.describe\(::Any\)\s+src/ReachedEdges\.jl:5$", l), lines)
+        @test any(l -> occursin(r"^\s+▸\s+[├└]─ ReachedEdges\.size_of\(::Any\)\s+src/ReachedEdges\.jl:4  its code changed$", l),
+            lines)
+        @test any(l -> occursin(r"^\s+▸\s+└┄ ReachedEdges\.size_of\(::Any\)\s+src/ReachedEdges\.jl:4  past \d+ nodes of other modules  its code changed$", l),
+            lines)
+        @test "  run   describe  test/runtests.jl:2" in lines && "  run   total  test/runtests.jl:5" in lines
+    end
+end
+
 @noskip @testitem "the test items run when the process exits, in the mode of its variables" setup=[Package, Processes] begin
     tests = """
         @testitem "passes" begin
@@ -213,5 +262,22 @@ end
         @test runs("    a::Float64" => "    a::Float64\n    Square(a::Float64) = new(abs(a))") == ["perimeter", "square"]
         @test runs("export Circle" => "using Base: sqrt\nexport Circle") == String[]
         @test runs("area, perimeter" => "area") == ["perimeter"]
+        # What a selection writes for a person (`RTS_EXPLAIN`): the added
+        # method, the calls that it may take over, and every test item.
+        edit!(pkg, "src/Shapes.jl", "perimeter(s::Square) = 4 * s.a" => "perimeter(s::Square) = 4 * s.a\narea(x) = 0.0")
+        explained = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace, R.ENV_EXPLAIN => "1")
+        @test explained.ok
+        lines = split(explained.output, '\n')
+        @test any(l -> occursin(r"^    added     ▸ Shapes\.area\(::Any\)\s+src/Shapes\.jl:16  added$", l), lines)
+        @test any(l -> occursin(r"^\s+which may take over Shapes\.area\(::Shapes\.Circle\)$", l), lines)
+        @test "  run   circle  test/runtests.jl:7" in lines
+        @test "  run   square  test/square.jl:5" in lines
+        @test "  skip  perimeter  test/square.jl:9" in lines
+        @test count(l -> endswith(l, "an added method may take it over: Shapes.area(::Any)"), lines) == 2
+        # Reading the recorded types sees the bindings that the reading defines.
+        @test !occursin("world prior to its definition", explained.output)
+        # Without the variable, nothing is written.
+        quiet = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace)
+        @test quiet.ok && !occursin("What changed since the recording", quiet.output)
     end
 end

@@ -129,8 +129,10 @@ function built_variable(scope::Module, @nospecialize(d), variables::Vector{Pair{
 end
 
 function evaluated(reader::TypeReader, @nospecialize(ex))
+    # The bindings of the scope are defined after the code that reads types
+    # began to run, in a later world: they are read in the latest one.
     value = try
-        built(reader.scope, ex, Pair{Symbol,TypeVar}[])
+        Base.invokelatest(built, reader.scope, ex, Pair{Symbol,TypeVar}[])
     catch
         NotBuilt()
     end

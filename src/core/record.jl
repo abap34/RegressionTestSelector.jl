@@ -86,10 +86,14 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     sigs = timed(() -> [signature_ids(u.signatures) for u in uses], "naming the signatures")
     snippets, bodies = timed(() -> (snippet_texts(items), [located_text(item.code) for item in items]),
         "reading the code of the test items")
-    recorded_items = RecordedItem[
-        RecordedItem(item.name, item.file, item.line, item.noskip, outcome,
-            sort!(Int[id[m] for m in u.methods if haskey(id, m)]), s, item.setup, body)
-        for (item, outcome, u, s, body) in zip(items, outcomes, uses, sigs, bodies)]
+    recorded_items = RecordedItem[]
+    for (item, outcome, u, s, body) in zip(items, outcomes, uses, sigs, bodies)
+        # The methods by id, each with how the edges first reached it.
+        reached = sort!([id[m] => r for (m, r) in u.methods if haskey(id, m)]; by=first)
+        parents = Int[r.from === nothing ? 0 : get(id, r.from, 0) for (_, r) in reached]
+        push!(recorded_items, RecordedItem(item.name, item.file, item.line, item.noskip, outcome, first.(reached),
+            parents, Int[r.through for (_, r) in reached], s, item.setup, body))
+    end
     loaded = sort!(Int[id[m] for m in r.loaded if haskey(id, m)])
     return Trace(julia_version(), r.environment, r.definitions, r.bindings, recorded, loaded, signatures, snippets,
         recorded_items, timing)

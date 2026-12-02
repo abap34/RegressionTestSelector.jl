@@ -40,13 +40,14 @@ include("core/cache.jl")
 include("core/generated.jl")
 include("core/edges.jl")
 
-# Recordings, and what changed since one.
+# Recordings, what changed since one, and why a selection runs what it runs.
 include("core/sources.jl")
 include("core/reach.jl")
 include("core/trace.jl")
 include("core/definitions.jl")
 include("core/record.jl")
 include("core/select.jl")
+include("core/explain.jl")
 
 include("core/runner.jl")
 
