@@ -5,6 +5,7 @@ using RegressionTestSelector
 
 include("setup.jl")
 include("sources.jl")
+include("texts.jl")
 include("definitions.jl")
 include("trace.jl")
 include("items.jl")

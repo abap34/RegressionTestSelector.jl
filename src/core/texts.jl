@@ -233,6 +233,8 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
     elseif x isa QuoteNode
         print(io, "Q:")
         code_text(io, names, x.value, gensyms)
+    elseif x isa Base.Syntax
+        syntax_text(io, names, x, SyntaxNumbers(), gensyms)
     elseif x isa LineNumberNode
     elseif x isa UInt && haskey(names.type_hashes, x)
         print(io, "H:", names.type_hashes[x])
@@ -290,6 +292,75 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
     else
         throw(NoStableText())
     end
+    return
+end
+
+# JuliaLowering keeps syntax trees (`Base.Syntax`) in code, such as the
+# body of a generated function in its generator.  A node is its head, its
+# context, its flags, its module, its value, its metadata and its children.
+# Where it is in the source (`source`, `jl_source`) and what its context
+# was expanded from (`unexpanded`) are left out.  Hygiene tells contexts and
+# scope layers apart by identity, so each is numbered by its first
+# appearance in the tree and written out in full there.
+struct SyntaxNumbers
+    contexts::IdDict{Base.SyntaxContext,Int}
+    layers::IdDict{Base.ScopeLayer,Int}
+end
+
+SyntaxNumbers() = SyntaxNumbers(IdDict{Base.SyntaxContext,Int}(), IdDict{Base.ScopeLayer,Int}())
+
+function layer_text(io::IO, names::Names, layer::Union{Nothing,Base.ScopeLayer}, numbers::SyntaxNumbers)
+    layer === nothing && return print(io, "L0")
+    id = get(numbers.layers, layer, 0)
+    id == 0 || return print(io, 'L', id)
+    id = numbers.layers[layer] = length(numbers.layers) + 1
+    print(io, 'L', id, '{')
+    code_text(io, names, layer.mod)
+    print(io, ',')
+    layer_text(io, names, layer.escaped, numbers)
+    print(io, '}')
+    return
+end
+
+function context_text(io::IO, names::Names, context::Base.SyntaxContext, numbers::SyntaxNumbers)
+    id = get(numbers.contexts, context, 0)
+    id == 0 || return print(io, 'C', id)
+    id = numbers.contexts[context] = length(numbers.contexts) + 1
+    print(io, 'C', id, '{')
+    layer_text(io, names, context.layer, numbers)
+    print(io, ',', context.edition, ',', context.internal, '}')
+    return
+end
+
+function syntax_value_text(io::IO, names::Names, @nospecialize(x), numbers::SyntaxNumbers,
+                           gensyms::Union{Nothing,Dict{Symbol,String}})
+    x isa Base.Syntax ? syntax_text(io, names, x, numbers, gensyms) : code_text(io, names, x, gensyms)
+    return
+end
+
+function syntax_text(io::IO, names::Names, s::Base.Syntax, numbers::SyntaxNumbers,
+                     gensyms::Union{Nothing,Dict{Symbol,String}})
+    print(io, "S:(", s.head, ' ')
+    context_text(io, names, s.context, numbers)
+    print(io, ' ', s.syntax_flags, ' ')
+    code_text(io, names, s.mod, gensyms)
+    print(io, ' ')
+    syntax_value_text(io, names, s.value, numbers, gensyms)
+    if s.meta !== nothing
+        for (key, value) in s.meta
+            print(io, ' ', key, '=')
+            syntax_value_text(io, names, value, numbers, gensyms)
+        end
+    end
+    if s.children !== nothing
+        print(io, " [")
+        for child in s.children
+            syntax_text(io, names, child, numbers, gensyms)
+            print(io, ',')
+        end
+        print(io, ']')
+    end
+    print(io, ')')
     return
 end
 
