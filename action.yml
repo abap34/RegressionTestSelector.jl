@@ -1,0 +1,80 @@
+name: RegressionTestSelector
+description: >
+  Run the test items of a Julia package that a change can affect, against the
+  recording that an earlier job made.  The tests are written as test items of
+  RegressionTestSelector, with the version of it that this action runs.
+  Julia 1.15 must be set up before (julia-actions/setup-julia, version
+  nightly).
+inputs:
+  project:
+    description: Directory of the package under test.
+    default: "."
+  record:
+    description: >
+      When every test item runs and is recorded, whatever recording the job
+      finds: "auto" on a push to the default branch and in a scheduled run;
+      "always" in every job; "never" only when the job cannot select (there is
+      no recording, or a file that the tests do not follow changed).
+    default: auto
+  ignore:
+    description: >
+      Patterns of the files that no test reads, one per line, relative to the
+      package directory (`*` is any characters but `/`, `**` any characters),
+      such as the ones that the workflow lists in `paths-ignore`.  A change of
+      any other file runs every test item, but of the Julia files of src, ext
+      and test and of the files of the environments, which the tests follow.
+    default: ""
+  key:
+    description: Distinguishes the recordings of jobs that test the package differently.
+    default: default
+outputs:
+  mode:
+    description: "recorded, selected or skipped"
+    value: ${{ steps.test.outputs.mode }}
+  passed:
+    description: Whether no test item failed.
+    value: ${{ steps.test.outputs.passed }}
+  updated:
+    description: Whether the job wrote a recording.
+    value: ${{ steps.test.outputs.updated }}
+runs:
+  using: composite
+  steps:
+    # The selector of this action, in an environment of its own.
+    - shell: bash
+      run: julia --startup-file=no --project=@rts -e 'using Pkg; Pkg.develop(path=ENV["GITHUB_ACTION_PATH"])'
+    - id: cache
+      shell: bash
+      env:
+        RTS_KEY: ${{ inputs.key }}
+      run: julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI prefix --key="$RTS_KEY"
+    # The newest recording that this job may read: of this branch, else of the
+    # default branch.  One recording is kept per commit: a later job of the
+    # same commit finds it and has nothing to save.
+    - uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/rts-recording
+        key: ${{ steps.cache.outputs.prefix }}${{ github.sha }}
+        restore-keys: ${{ steps.cache.outputs.prefix }}
+    - id: test
+      shell: bash
+      env:
+        RTS_PROJECT: ${{ inputs.project }}
+        RTS_RECORD: ${{ inputs.record }}
+        RTS_IGNORE: ${{ inputs.ignore }}
+        RTS_RECORDING: ${{ runner.temp }}/rts-recording
+        # Empty in the event of a scheduled run, which records anyway.
+        RTS_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        flags=()
+        while IFS= read -r pattern; do
+          if [ -n "$pattern" ]; then flags+=(--ignore="$pattern"); fi
+        done <<< "$RTS_IGNORE"
+        julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI ci "$RTS_PROJECT" \
+          --recording="$RTS_RECORDING" --record="$RTS_RECORD" --default-branch="$RTS_DEFAULT_BRANCH" "${flags[@]}"
+    # Also the recording of a run with failing test items: they run again until they pass.
+    - if: always() && steps.test.outputs.updated == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/rts-recording
+        key: ${{ steps.cache.outputs.prefix }}${{ github.sha }}

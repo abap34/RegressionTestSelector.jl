@@ -23,6 +23,7 @@ dispatched, followed over the edges of the compiled code.
 module RegressionTestSelector
 
 using Random: Random
+using SHA: sha256
 using Test
 
 export @noskip, @testitem, @testsnippet
@@ -48,5 +49,10 @@ include("core/record.jl")
 include("core/select.jl")
 
 include("core/runner.jl")
+
+# A job of a CI service: the files that the test process does not follow, and
+# the command line that runs the tests.
+include("core/files.jl")
+include("cli/CLI.jl")
 
 end # module
