@@ -14,7 +14,8 @@ setup snippets and test items that are independent of each other.
 
 The test items run when the process exits, after the test files were read:
 every test item, or every one recorded (what each test item used of the
-package); environment variables choose which (see `run_declared`).
+package), or only the test items that a change since the recording can
+affect; environment variables choose which (see `run_declared`).
 
 What a test item depends on is what the compiler knows: the calls that it
 dispatched, followed over the edges of the compiled code.
@@ -38,12 +39,13 @@ include("core/cache.jl")
 include("core/generated.jl")
 include("core/edges.jl")
 
-# Recordings.
+# Recordings, and what changed since one.
 include("core/sources.jl")
 include("core/reach.jl")
 include("core/trace.jl")
 include("core/definitions.jl")
 include("core/record.jl")
+include("core/select.jl")
 
 include("core/runner.jl")
 

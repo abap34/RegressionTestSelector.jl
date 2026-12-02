@@ -1,7 +1,20 @@
 const ENV_MODE = "RTS_MODE"
 const ENV_TRACE = "RTS_TRACE"
+const ENV_REPORT = "RTS_REPORT"
 
 const MODE_RECORD = "record"
+const MODE_SELECT = "select"
+const MODE_PLAN = "plan"
+
+# The report of a selection (`RTS_REPORT`): a line of its scope, then a line
+# for each test item, separated by tabs:
+#
+#   scope  <scope> <reason> <seconds>
+#   item   <name> run|skip <why>
+const REPORT_SCOPE = "scope"
+const REPORT_ITEM = "item"
+const REPORT_RUN = "run"
+const REPORT_SKIP = "skip"
 
 const NO_HOOK = () -> nothing
 
@@ -18,6 +31,17 @@ function run_items!(outcomes::Vector{Outcome}, items::Vector{Item}, package::Mod
         end
     end
     return outcomes
+end
+
+function write_report(path::AbstractString, s::Selection, items::Vector{Item}, seconds::Float64)
+    open(path, "w") do io
+        println(io, REPORT_SCOPE, '\t', s.scope, '\t', field(s.reason), '\t', seconds)
+        for item in items
+            d = s.decisions[item.name]
+            println(io, REPORT_ITEM, '\t', field(item.name), '\t', d.run ? REPORT_RUN : REPORT_SKIP, '\t', field(d.why))
+        end
+    end
+    return path
 end
 
 # The files that name a package, in the order that Julia reads them.
@@ -55,7 +79,8 @@ end
 Run the test items that the test files declared (`@testitem`), in order,
 each in a module of its own that uses `Test` and the package under test
 (`package_under_test`).  With the environment variables of the mode (see
-`ENV_MODE`), record them.  Whether no test item that ran failed.
+`ENV_MODE`), record them, or run only what a change since the recording can
+affect.  Whether no test item that ran failed.
 
 The test files do not call it: it runs when the process that declared the
 test items exits (`run_at_exit`).  An interactive session, which does not run
@@ -83,6 +108,16 @@ function run_declared()
                     write_trace(ENV[ENV_TRACE], trace)
                 end
             end
+        elseif mode == MODE_SELECT || mode == MODE_PLAN
+            started = time()
+            selection = select(read_trace(ENV[ENV_TRACE]), Target(package), items)
+            seconds = time() - started
+            report = get(ENV, ENV_REPORT, "")
+            isempty(report) || write_report(report, selection, items, seconds)
+            mode == MODE_PLAN && return true
+            chosen = Item[item for item in items if selection.decisions[item.name].run]
+            @info "RegressionTestSelector: $(length(chosen)) of $(length(items)) test items run" selection.scope selection.reason
+            isempty(chosen) || run_items!(outcomes, chosen, package)
         else
             run_items!(outcomes, items, package)
         end
