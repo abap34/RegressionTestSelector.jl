@@ -9,24 +9,21 @@
     `extra` are more environments to load packages from.
     """
     function check_regression(pkg, file, edit, expected; extra=String[])
-        dir = dirname(pkg)
-        trace = joinpath(dir, "trace.tsv")
-        baseline = record!(pkg, trace; extra)
+        baseline = record!(pkg; extra)
         @test baseline.ok
         baseline.ok || (@info "recording failed" baseline.output; return)
-        recorded = R.read_trace(trace)
+        recorded = recording(pkg)
         @test [i.name for i in recorded.items] == first.(expected)
         @test all(i -> R.passed(i.outcome), recorded.items)
 
-        plan = planned(pkg, trace, file => edit; extra)
+        plan = planned(pkg, file => edit; extra)
 
         # Recording the changed package runs every test item and keeps its
         # outcome.  The counts tell the failures apart from an error of the
         # process.
         edit!(pkg, file, edit)
-        changed_trace = joinpath(dir, "changed.tsv")
-        @test !record!(pkg, changed_trace; extra).ok
-        changed = R.read_trace(changed_trace)
+        @test !record!(pkg; extra).ok
+        changed = recording(pkg)
         @test [(i.name, i.outcome.passes, i.outcome.fails, i.outcome.errors) for i in changed.items] == expected
 
         # Every test item that fails is selected.
@@ -304,15 +301,14 @@ end
             @counted double(x) = 2x
             export EXPANSIONS
             """, "@test EXPANSIONS[] == 1")
-        trace = joinpath(dir, "trace.tsv")
-        recorded = record!(pkg, trace)
+        recorded = record!(pkg)
         @test recorded.ok
         recorded.ok || (@info "recording failed" recorded.output; return)
         # Nor is the macro a method that the test item used.
-        @test isempty(only(R.read_trace(trace).items).methods)
+        @test isempty(only(recording(pkg).items).methods)
         # A selection that runs the test item leaves the package as loading left it.
         edit!(pkg, CASE_SOURCE, "2x" => "3x")
-        selected = run_tests(pkg, R.ENV_MODE => R.MODE_SELECT, R.ENV_TRACE => trace)
+        selected = run_tests(pkg, R.EnvVars(; mode=R.MODE_SELECT))
         @test selected.ok
         @test occursin("1 of 1 test items run", selected.output)
     end

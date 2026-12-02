@@ -38,10 +38,10 @@ end
 
 @testsnippet Processes begin
     # The variables with which this process runs would make another Julia use
-    # its environment, or its mode, or tell it that it runs in a job of GitHub
-    # Actions (when these tests do).
-    const INHERITED = ("JULIA_LOAD_PATH", "JULIA_PROJECT", R.ENV_MODE, R.ENV_TRACE, R.ENV_REPORT, R.CLI.GITHUB_ACTIONS,
-        R.CLI.GITHUB_EVENT_NAME, R.CLI.GITHUB_REF, R.CLI.GITHUB_OUTPUT, R.CLI.GITHUB_STEP_SUMMARY)
+    # its environment, or its mode or order, or tell it that it runs in a job
+    # of GitHub Actions (when these tests do).
+    const INHERITED = ("JULIA_LOAD_PATH", "JULIA_PROJECT", R.ENV_MODE, R.ENV_EXPLAIN, R.ENV_SHUFFLE, R.GITHUB_ACTIONS,
+        R.GITHUB_EVENT_NAME, R.GITHUB_REF, R.GITHUB_OUTPUT, R.GITHUB_STEP_SUMMARY)
     clean_env() = Dict(k => v for (k, v) in ENV if !(k in INHERITED))
 
     # Runs `cmd` with the variables `env` and none of the inherited ones:
@@ -74,15 +74,19 @@ end
     end
 
     # Runs the tests of the package at `pkg` (`test/runtests.jl`, not through
-    # `Pkg.test`), in the mode that `env` sets.  `extra` are more
-    # environments to load packages from.
-    function run_tests(pkg, env::Pair{String,String}...; extra=String[])
+    # `Pkg.test`), as `vars` asks.  `extra` are more environments to load
+    # packages from.
+    function run_tests(pkg, vars::R.EnvVars=R.EnvVars(); extra=String[])
         load_path = join([ROOT, pkg, extra..., "@stdlib"], Sys.iswindows() ? ';' : ':')
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$pkg $(joinpath(pkg, "test", "runtests.jl"))`
-        return run_julia(cmd, "JULIA_LOAD_PATH" => load_path, env...)
+        return run_julia(cmd, "JULIA_LOAD_PATH" => load_path, R.env_pairs(vars)...)
     end
 
-    record!(pkg, trace; extra=String[]) = run_tests(pkg, R.ENV_MODE => R.MODE_RECORD, R.ENV_TRACE => trace; extra)
+    # Records the package at `pkg`, into its recording directory.
+    record!(pkg; extra=String[]) = run_tests(pkg, R.EnvVars(; mode=R.MODE_RECORD); extra)
+
+    # The recording of the package at `pkg`.
+    recording(pkg) = R.read_trace(R.recording_file(pkg, R.TRACE_FILE))
 
     """
         read_plan(report) -> NamedTuple
@@ -114,19 +118,19 @@ end
     end
 
     """
-        planned(pkg, trace, edits...; extra=String[]) -> NamedTuple
+        planned(pkg, edits...; extra=String[]) -> NamedTuple
 
-    What a selection against the recording `trace` runs (`read_plan`) after
+    What a selection against the recording of `pkg` runs (`read_plan`) after
     `edits` (`file => (old => new)`) of the files of `pkg`.  The files are
     as they were afterwards.
     """
-    function planned(pkg, trace, edits::Pair{String,<:Pair}...; extra=String[])
+    function planned(pkg, edits::Pair{String,<:Pair}...; extra=String[])
         originals = Dict(file => read(joinpath(pkg, file), String) for (file, _) in edits)
-        report = joinpath(dirname(trace), "report.tsv")
+        report = R.recording_file(pkg, R.REPORT_FILE)
         rm(report; force=true)
         try
             foreach(((file, edit),) -> edit!(pkg, file, edit), edits)
-            result = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace, R.ENV_REPORT => report; extra)
+            result = run_tests(pkg, R.EnvVars(; mode=R.MODE_PLAN); extra)
             result.ok || error("the selection failed:\n$(result.output)")
         finally
             foreach(((file, text),) -> write(joinpath(pkg, file), text), originals)

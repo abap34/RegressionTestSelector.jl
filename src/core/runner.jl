@@ -1,16 +1,30 @@
-const ENV_MODE = "RTS_MODE"
-const ENV_TRACE = "RTS_TRACE"
-const ENV_REPORT = "RTS_REPORT"
-# Set to one of `EXPLAIN_ON`, a selection writes for a person, before the
-# test items run, what changed and what each test item used (`explain`).
-const ENV_EXPLAIN = "RTS_EXPLAIN"
-const EXPLAIN_ON = ("1", "true")
+"""
+    run_order(items, shuffle, seed) -> Vector{Item}
 
-const MODE_RECORD = "record"
-const MODE_SELECT = "select"
-const MODE_PLAN = "plan"
+`items` in the order in which they run (`Shuffle`): as they are with
+`SHUFFLE_OFF`; with `SHUFFLE_ON`, shuffled by `Xoshiro(seed)`, the same with
+the same Julia.  The global generator is left as it is.
+"""
+function run_order(items::Vector{Item}, shuffle::Shuffle, seed::UInt64)
+    shuffle == SHUFFLE_ON && return Random.shuffle(Random.Xoshiro(seed), items)
+    return copy(items)
+end
 
-# The report of a selection (`RTS_REPORT`): a line of its scope, then a line
+# What the selector keeps in the directory `RECORDING_DIR` of the package
+# under test: the recording (`TRACE_FILE`), which `MODE_RECORD` writes and
+# `MODE_SELECT` and `MODE_PLAN` read; the report of the last selection
+# (`REPORT_FILE`, see `write_report`); and the digests of the files that the
+# tests do not follow when the recording was made (`FILES_FILE`), which the
+# command line of a job writes.
+const RECORDING_DIR = ".rts"
+const TRACE_FILE = "trace.tsv"
+const REPORT_FILE = "report.tsv"
+const FILES_FILE = "files.tsv"
+
+# The file `name` of `RECORDING_DIR` of the package in the directory `pkgdir`.
+recording_file(pkgdir::AbstractString, name::AbstractString) = joinpath(pkgdir, RECORDING_DIR, name)
+
+# The report of a selection (`REPORT_FILE`): a line of its scope, then a line
 # for each test item, separated by tabs:
 #
 #   scope  <scope> <reason> <seconds>
@@ -80,12 +94,13 @@ end
 """
     run_declared() -> Bool
 
-Run the test items that the test files declared (`@testitem`), in order,
-each in a module of its own that uses `Test` and the package under test
-(`package_under_test`).  With the environment variables of the mode (see
-`ENV_MODE`), record them, or run only what a change since the recording can
-affect, after writing why when `ENV_EXPLAIN` asks for it.  Whether no test
-item that ran failed.
+Run the test items that the test files declared (`@testitem`), in order or
+in a random order, each in a module of its own that uses `Test` and the
+package under test (`package_under_test`).  The environment variables
+(`EnvVars`) may ask to record them, or to run only what a change since the
+recording can affect, after writing why; those run in the order that all of
+them would run in.  The recording and the report of a selection are files
+of the package (`RECORDING_DIR`).  Whether no test item that ran failed.
 
 The test files do not call it: it runs when the process that declared the
 test items exits (`run_at_exit`).  An interactive session, which does not run
@@ -95,40 +110,47 @@ function run_declared()
     items = copy(declared_items())
     isempty(items) && return true
     package = package_under_test(items)
-    mode = get(ENV, ENV_MODE, "")
+    dir = pkgdir(package)
+    trace_file = recording_file(dir, TRACE_FILE)
+    vars = read_env(ENV)
+    ordered = run_order(items, vars.shuffle, vars.seed)
+    (vars.shuffle == SHUFFLE_OFF || vars.mode == MODE_PLAN) ||
+        @info "RegressionTestSelector: the test items run in a random order; $ENV_SHUFFLE=$(vars.seed) runs them in it again"
     outcomes = Outcome[]
     try
-        if mode == MODE_RECORD
+        if vars.mode == MODE_RECORD
             started = time()
             recorder = Recorder(Target(package))
             prepared = time()
             try
-                run_items!(outcomes, items, package; after=() -> end_item!(recorder))
+                run_items!(outcomes, ordered, package; after=() -> end_item!(recorder))
             finally
-                if length(outcomes) == length(items)
+                if length(outcomes) == length(ordered)
                     ran = time()
-                    trace = recorded_trace(recorder, items, outcomes)
+                    trace = recorded_trace(recorder, ordered, outcomes)
                     pushfirst!(trace.timing, "preparing" => prepared - started,
                         "running the test items" => ran - prepared, "finishing" => time() - ran)
-                    write_trace(ENV[ENV_TRACE], trace)
+                    mkpath(dirname(trace_file))
+                    write_trace(trace_file, trace)
                 end
             end
-        elseif mode == MODE_SELECT || mode == MODE_PLAN
+        elseif vars.mode == MODE_SELECT || vars.mode == MODE_PLAN
             started = time()
-            trace = read_trace(ENV[ENV_TRACE])
+            isfile(trace_file) ||
+                error("no recording in ", trace_file, ": record with ", ENV_MODE, "=", MODE_VALUES[MODE_RECORD])
+            trace = read_trace(trace_file)
             target = Target(package)
             changes = changes_since(trace, target)
             selection = select(trace, changes, items)
             seconds = time() - started
-            report = get(ENV, ENV_REPORT, "")
-            isempty(report) || write_report(report, selection, items, seconds)
-            get(ENV, ENV_EXPLAIN, "") in EXPLAIN_ON && explain(stdout, trace, target, items, changes, selection)
-            mode == MODE_PLAN && return true
-            chosen = Item[item for item in items if selection.decisions[item.name].run]
+            write_report(recording_file(dir, REPORT_FILE), selection, items, seconds)
+            vars.explain == EXPLAIN_ON && explain(stdout, trace, target, items, changes, selection)
+            vars.mode == MODE_PLAN && return true
+            chosen = Item[item for item in ordered if selection.decisions[item.name].run]
             @info "RegressionTestSelector: $(length(chosen)) of $(length(items)) test items run" selection.scope selection.reason
             isempty(chosen) || run_items!(outcomes, chosen, package)
         else
-            run_items!(outcomes, items, package)
+            run_items!(outcomes, ordered, package)
         end
     catch err
         # The outer test set throws at its end when a test item failed, which it reported.

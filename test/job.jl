@@ -4,15 +4,13 @@
         cp(joinpath(ROOT, "test", "fixtures", "Shapes"), pkg)
         project = joinpath(pkg, "Project.toml")
         write(project, replace(read(project, String), "path = \"../../..\"" => "path = $(repr(ROOT))"))
-        recording = joinpath(dir, "recording")
         output = joinpath(dir, "output")
         load_path = "@" * (Sys.iswindows() ? ";" : ":") * "@stdlib"
         # A job with the command line options `options` and the variables `github` of GitHub Actions.
         function job(options...; github=())
             rm(output; force=true)
-            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m RegressionTestSelector.CLI ci $pkg
-                   --recording=$recording $options`
-            r = run_julia(cmd, R.CLI.GITHUB_OUTPUT => output, "JULIA_LOAD_PATH" => load_path,
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m RegressionTestSelector.CLI ci $pkg $options`
+            r = run_julia(cmd, R.GITHUB_OUTPUT => output, "JULIA_LOAD_PATH" => load_path,
                 "JULIA_PKG_OFFLINE" => "true", github...)
             return (; r.ok, r.output, outputs=isfile(output) ? read(output, String) : "")
         end
@@ -22,8 +20,11 @@
         @test first.ok
         @test first.outputs == outputs(:recorded, true, true)
         @test occursin("Every test item was run and recorded (no recording)", first.output)
-        @test isfile(joinpath(recording, R.CLI.TRACE_FILE)) && isfile(joinpath(recording, R.CLI.FILES_FILE))
-        @test haskey(R.read_digests(joinpath(recording, R.CLI.FILES_FILE)), "test/sides.txt")
+        @test isfile(R.recording_file(pkg, R.TRACE_FILE)) && isfile(R.recording_file(pkg, R.FILES_FILE))
+        digests = R.read_digests(R.recording_file(pkg, R.FILES_FILE))
+        @test haskey(digests, "test/sides.txt")
+        # The recording, in the package, is no file of it that the tests do not follow.
+        @test !any(startswith(R.RECORDING_DIR), keys(digests))
 
         unchanged = job()
         @test unchanged.ok && unchanged.outputs == outputs(:skipped, false, true)
@@ -32,6 +33,7 @@
         selected = job()
         @test selected.ok && selected.outputs == outputs(:selected, false, true)
         @test occursin("1 of 3 test items ran", selected.output)
+        @test isfile(R.recording_file(pkg, R.REPORT_FILE))
 
         # The data that the snippet of two test items reads: every test item runs, and is recorded.
         write(joinpath(pkg, "test", "sides.txt"), "2.0\n1.0\n3.0\n")
@@ -50,9 +52,9 @@
 
         # A push to another branch than the default one selects; a scheduled run records.
         branch = job("--default-branch=main";
-            github=(R.CLI.GITHUB_EVENT_NAME => "push", R.CLI.GITHUB_REF => "refs/heads/feature"))
+            github=(R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.PUSH_EVENT], R.GITHUB_REF => R.BRANCH_REF * "feature"))
         @test branch.ok && branch.outputs == outputs(:skipped, false, true)
-        scheduled = job("--default-branch="; github=(R.CLI.GITHUB_EVENT_NAME => "schedule",))
+        scheduled = job("--default-branch="; github=(R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.SCHEDULE_EVENT],))
         @test scheduled.ok && scheduled.outputs == outputs(:recorded, true, true)
         @test occursin("a scheduled run records", scheduled.output)
 
@@ -62,8 +64,8 @@
         @test !failing.ok && failing.outputs == outputs(:selected, false, false)
 
         # A wrong command line runs nothing.
-        wrong = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m RegressionTestSelector.CLI ci $pkg`,
+        wrong = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m RegressionTestSelector.CLI ci`,
             "JULIA_LOAD_PATH" => load_path)
-        @test !wrong.ok && occursin("give the directory of the recording", wrong.output)
+        @test !wrong.ok && occursin("give one package directory", wrong.output)
     end
 end

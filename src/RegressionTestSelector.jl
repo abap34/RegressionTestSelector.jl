@@ -28,6 +28,9 @@ using Test
 
 export @noskip, @testitem, @testsnippet
 
+# The environment variables that the test process and the command line read.
+include("core/env.jl")
+
 # How tests are written, and running one test item.
 include("core/items.jl")
 include("core/run.jl")

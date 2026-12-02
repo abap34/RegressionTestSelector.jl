@@ -93,12 +93,11 @@ end
 @noskip @testitem "a change of each kind runs the test items that it can affect" setup=[Package, Processes, Kinds] begin
     mktempdir() do dir
         pkg = fixture(dir, "SelectionKinds", SOURCE, TESTS)
-        trace = joinpath(dir, "trace.tsv")
-        recorded = record!(pkg, trace)
+        recorded = record!(pkg)
         @test recorded.ok
         recorded.ok || (@info "recording failed" recorded.output; return)
-        @test length(R.read_trace(trace).items) == 12
-        runs(edits...) = chosen_besides_noskip(planned(pkg, trace, edits...))
+        @test length(recording(pkg).items) == 12
+        runs(edits...) = chosen_besides_noskip(planned(pkg, edits...))
 
         @testset "nothing changed" begin
             @test runs() == String[]
@@ -122,7 +121,7 @@ end
         end
         @testset "a macro is a definition that runs when the package loads: everything runs" begin
             for edit in (":(2 * " => ":(3 * ", "i -> i^2" => "i -> i^3")
-                plan = planned(pkg, trace, SRC => edit)
+                plan = planned(pkg, SRC => edit)
                 @test plan.scope == "all" && startswith(plan.reason, "a definition that is not a method changed: $SRC: macro")
             end
         end
@@ -144,7 +143,7 @@ end
             @test runs(SRC => ("area, perimeter, describe" => "area, describe")) == ["perimeter"]
         end
         @testset "a constant runs everything" begin
-            plan = planned(pkg, trace, SRC => ("const SIDES = 4" => "const SIDES = 5"))
+            plan = planned(pkg, SRC => ("const SIDES = 4" => "const SIDES = 5"))
             @test plan.scope == "all"
             @test startswith(plan.reason, "a definition that is not a method changed")
             @test length(plan.items) == 12
@@ -152,7 +151,7 @@ end
         @testset "the code of the test items" begin
             @test runs(RUNTESTS => ("perimeter(Square(1.0)) == 4.0" => "perimeter(Square(2.0)) == 8.0")) == ["perimeter"]
             @test runs(RUNTESTS => ("const S = Square(2.0)" => "const S = Square(1.0 + 1.0)")) == ["square"]
-            plan = planned(pkg, trace, RUNTESTS => ("@testitem \"plain\"" => "@testitem \"new\" begin\n    @test true\nend\n@testitem \"plain\""))
+            plan = planned(pkg, RUNTESTS => ("@testitem \"plain\"" => "@testitem \"new\" begin\n    @test true\nend\n@testitem \"plain\""))
             @test chosen_besides_noskip(plan) == ["new"]
             @test plan.items["new"] == "new test item"
         end
@@ -179,11 +178,10 @@ end
         """
     mktempdir() do dir
         pkg = fixture(dir, "ReachedEdges", source, tests)
-        trace = joinpath(dir, "trace.tsv")
-        recorded = record!(pkg, trace)
+        recorded = record!(pkg)
         @test recorded.ok
         recorded.ok || (@info "recording failed" recorded.output; return)
-        t = R.read_trace(trace)
+        t = recording(pkg)
         # Each method as a call, with the one that it was reached from ("" for the run) and the nodes of other modules between.
         reached(r) = Dict(R.call_text(t.methods[m].key) => (p == 0 ? "" : R.call_text(t.methods[p].key), n)
                           for (m, p, n) in zip(r.methods, r.parents, r.through))
@@ -196,7 +194,7 @@ end
         @test last(total["ReachedEdges.size_of(::Any)"]) > 0
         # A change of `size_of` reaches both test items, along those ways.
         edit!(pkg, "src/ReachedEdges.jl", "size_of(x) = x" => "size_of(x) = x + 0")
-        explained = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace, R.ENV_EXPLAIN => "1")
+        explained = run_tests(pkg, R.EnvVars(; mode=R.MODE_PLAN, explain=R.EXPLAIN_ON))
         @test explained.ok
         lines = split(explained.output, '\n')
         @test any(l -> occursin(r"^    methods     ReachedEdges\.describe\(::Any\)\s+src/ReachedEdges\.jl:5$", l), lines)
@@ -222,21 +220,23 @@ end
         plain = run_tests(pkg)
         @test !plain.ok
         @test occursin("passes", plain.output) && occursin("fails", plain.output)
-        trace = joinpath(dir, "trace.tsv")
-        recorded = record!(pkg, trace)
+        # A selection needs a recording.
+        unrecorded = run_tests(pkg, R.EnvVars(; mode=R.MODE_SELECT))
+        @test !unrecorded.ok && occursin("no recording in $(R.recording_file(pkg, R.TRACE_FILE))", unrecorded.output)
+        recorded = record!(pkg)
         @test !recorded.ok
-        t = R.read_trace(trace)
+        t = recording(pkg)
         @test [(i.name, i.outcome.passes, i.outcome.fails) for i in t.items] == [("passes", 1, 0), ("fails", 0, 1)]
         # A selection runs the test item that failed in the recorded run.
-        selected = run_tests(pkg, R.ENV_MODE => R.MODE_SELECT, R.ENV_TRACE => trace)
+        selected = run_tests(pkg, R.EnvVars(; mode=R.MODE_SELECT))
         @test !selected.ok
         @test occursin("1 of 2 test items run", selected.output)
-        plan = planned(pkg, trace)
+        plan = planned(pkg)
         @test plan.items == Dict("fails" => "failed in the recorded run")
         # Fixed, every test item passes.
         edit!(pkg, "test/runtests.jl", "double(2) == 5" => "double(2) == 4")
         @test run_tests(pkg).ok
-        @test run_tests(pkg, R.ENV_MODE => R.MODE_SELECT, R.ENV_TRACE => trace).ok
+        @test run_tests(pkg, R.EnvVars(; mode=R.MODE_SELECT)).ok
         # Test files that fail to load run no test item.
         write(joinpath(pkg, "test", "runtests.jl"), read(joinpath(pkg, "test", "runtests.jl"), String) * "error(\"broken\")\n")
         broken = run_tests(pkg)
@@ -250,10 +250,9 @@ end
     mktempdir() do dir
         pkg = joinpath(dir, "Shapes")
         cp(joinpath(ROOT, "test", "fixtures", "Shapes"), pkg)
-        trace = joinpath(dir, "trace.tsv")
-        @test record!(pkg, trace).ok
-        @test [i.name for i in R.read_trace(trace).items] == ["circle", "square", "perimeter"]
-        runs(edit) = chosen(planned(pkg, trace, "src/Shapes.jl" => edit))
+        @test record!(pkg).ok
+        @test [i.name for i in recording(pkg).items] == ["circle", "square", "perimeter"]
+        runs(edit) = chosen(planned(pkg, "src/Shapes.jl" => edit))
         @test runs("area(s::Square) = s.a * s.a" => "area(s::Square) = s.a * s.a + 0") == ["square"]
         @test runs("perimeter(s::Square) = 4 * s.a" => "perimeter(s::Square) = 4 * s.a\narea(x::Real) = x") == String[]
         @test runs("perimeter(s::Square) = 4 * s.a" => "perimeter(s::Square) = 4 * s.a\narea(x) = 0.0") == ["circle", "square"]
@@ -262,10 +261,10 @@ end
         @test runs("    a::Float64" => "    a::Float64\n    Square(a::Float64) = new(abs(a))") == ["perimeter", "square"]
         @test runs("export Circle" => "using Base: sqrt\nexport Circle") == String[]
         @test runs("area, perimeter" => "area") == ["perimeter"]
-        # What a selection writes for a person (`RTS_EXPLAIN`): the added
+        # What a selection writes for a person (`ENV_EXPLAIN`): the added
         # method, the calls that it may take over, and every test item.
         edit!(pkg, "src/Shapes.jl", "perimeter(s::Square) = 4 * s.a" => "perimeter(s::Square) = 4 * s.a\narea(x) = 0.0")
-        explained = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace, R.ENV_EXPLAIN => "1")
+        explained = run_tests(pkg, R.EnvVars(; mode=R.MODE_PLAN, explain=R.EXPLAIN_ON))
         @test explained.ok
         lines = split(explained.output, '\n')
         @test any(l -> occursin(r"^    added     ▸ Shapes\.area\(::Any\)\s+src/Shapes\.jl:16  added$", l), lines)
@@ -277,7 +276,7 @@ end
         # Reading the recorded types sees the bindings that the reading defines.
         @test !occursin("world prior to its definition", explained.output)
         # Without the variable, nothing is written.
-        quiet = run_tests(pkg, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace)
+        quiet = run_tests(pkg, R.EnvVars(; mode=R.MODE_PLAN))
         @test quiet.ok && !occursin("What changed since the recording", quiet.output)
     end
 end

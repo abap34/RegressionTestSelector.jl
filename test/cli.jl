@@ -1,39 +1,35 @@
 @testsnippet Command begin
     const CLI = R.CLI
     options(args...) = CLI.JobOptions(collect(String, args))
-    # Options of a job in `dir`, recording into `recording`.
-    job_options(dir, recording; record=CLI.RECORD_AUTO, default_branch="") =
-        CLI.JobOptions(dir, recording, record, default_branch, String[])
+    # Options of a job of the package in `dir`.
+    job_options(dir; record=CLI.RECORD_AUTO, default_branch="") = CLI.JobOptions(dir, record, default_branch, String[])
 end
 
 @testitem "the options of a job" setup=[Package, Command] begin
-    o = options("ci", "pkg", "--recording=rec")
-    @test o.pkgdir == abspath("pkg") && o.recording == abspath("rec")
+    o = options("ci", "pkg")
+    @test o.pkgdir == abspath("pkg")
     @test o.record == CLI.RECORD_AUTO && o.default_branch == "" && o.ignore == String[]
-    o = options("ci", "--ignore=docs/**", "pkg", "--record=always", "--recording=/tmp/rec", "--ignore=*.md",
-        "--default-branch=main")
+    o = options("ci", "--ignore=docs/**", "/tmp/pkg", "--record=always", "--ignore=*.md", "--default-branch=main")
+    @test o.pkgdir == "/tmp/pkg"
     @test o.record == CLI.RECORD_ALWAYS && o.default_branch == "main"
     @test o.ignore == ["docs/**", "*.md"]
-    @test o.recording == "/tmp/rec"
-    @test options("ci", "pkg", "--recording=rec", "--record=never").record == CLI.RECORD_NEVER
+    @test options("ci", "pkg", "--record=never").record == CLI.RECORD_NEVER
     # A pattern may hold `=`.
-    @test options("ci", "pkg", "--recording=rec", "--ignore=a=b").ignore == ["a=b"]
+    @test options("ci", "pkg", "--ignore=a=b").ignore == ["a=b"]
     # GitHub Actions gives no default branch in the event of a scheduled run.
-    @test options("ci", "pkg", "--recording=rec", "--default-branch=").default_branch == ""
+    @test options("ci", "pkg", "--default-branch=").default_branch == ""
 end
 
 @testitem "a wrong command line says what is wrong, and how to write it" setup=[Package, Command] begin
     for (args, problem) in ([] => "the command is `ci` or `prefix`", ["run", "pkg"] => "the command is `ci` or `prefix`",
-        ["ci", "--recording=rec"] => "give one package directory",
-        ["ci", "a", "b", "--recording=rec"] => "give one package directory",
-        ["ci", "pkg"] => "give the directory of the recording",
-        ["ci", "pkg", "--recording="] => "give the directory of the recording",
-        ["ci", "pkg", "--recording=a", "--recording=b"] => "--recording is given twice",
-        ["ci", "pkg", "--recording=rec", "--ignore="] => "--ignore needs a pattern",
-        ["ci", "pkg", "--recording=rec", "--record=sometimes"] => "--record is one of auto, always, never",
-        ["ci", "pkg", "--recording=rec", "--record=always", "--record=never"] => "--record is given twice",
-        ["ci", "pkg", "--recording=rec", "--keep=1"] => "unknown option --keep",
-        ["ci", "pkg", "--recording=rec", "--always-record"] => "unknown option --always-record")
+        ["ci"] => "give one package directory",
+        ["ci", "a", "b"] => "give one package directory",
+        ["ci", "pkg", "--ignore="] => "--ignore needs a pattern",
+        ["ci", "pkg", "--record=sometimes"] => "--record is one of auto, always, never",
+        ["ci", "pkg", "--record=always", "--record=never"] => "--record is given twice",
+        ["ci", "pkg", "--recording=rec"] => "unknown option --recording",
+        ["ci", "pkg", "--keep=1"] => "unknown option --keep",
+        ["ci", "pkg", "--always-record"] => "unknown option --always-record")
         err = try
             options(args...)
             nothing
@@ -50,52 +46,44 @@ end
 
 @testitem "a job records on the default branch and in scheduled runs" setup=[Package, Command] begin
     forced(record, event, ref; default_branch="main") =
-        CLI.forced_record(job_options("/p", "/r"; record, default_branch),
-            Dict(CLI.GITHUB_EVENT_NAME => event, CLI.GITHUB_REF => ref))
-    @test forced(CLI.RECORD_AUTO, "push", "refs/heads/main") == "a push to the default branch records"
-    @test forced(CLI.RECORD_AUTO, "push", "refs/heads/feature") === nothing
-    @test forced(CLI.RECORD_AUTO, "push", "refs/tags/v1.0") === nothing
-    @test forced(CLI.RECORD_AUTO, "push", "refs/heads/main"; default_branch="") === nothing
-    @test forced(CLI.RECORD_AUTO, "pull_request", "refs/pull/1/merge") === nothing
+        CLI.forced_record(job_options("/p"; record, default_branch), R.GitHubVars(; event, ref))
+    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/heads/main") == "a push to the default branch records"
+    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/heads/feature") === nothing
+    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/tags/v1.0") === nothing
+    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/heads/main"; default_branch="") === nothing
+    @test forced(CLI.RECORD_AUTO, R.OTHER_EVENT, "refs/pull/1/merge") === nothing
     # GitHub Actions runs a scheduled run on the default branch, and its event names no branch.
-    @test forced(CLI.RECORD_AUTO, "schedule", "refs/heads/main"; default_branch="") == "a scheduled run records"
-    @test forced(CLI.RECORD_ALWAYS, "pull_request", "refs/pull/1/merge") == "asked to record"
-    @test forced(CLI.RECORD_NEVER, "schedule", "refs/heads/main") === nothing
-    @test forced(CLI.RECORD_NEVER, "push", "refs/heads/main") === nothing
+    @test forced(CLI.RECORD_AUTO, R.SCHEDULE_EVENT, "refs/heads/main"; default_branch="") == "a scheduled run records"
+    @test forced(CLI.RECORD_ALWAYS, R.OTHER_EVENT, "refs/pull/1/merge") == "asked to record"
+    @test forced(CLI.RECORD_NEVER, R.SCHEDULE_EVENT, "refs/heads/main") === nothing
+    @test forced(CLI.RECORD_NEVER, R.PUSH_EVENT, "refs/heads/main") === nothing
     # Outside GitHub Actions, no event forces a recording.
-    @test CLI.forced_record(job_options("/p", "/r"), Dict{String,String}()) === nothing
+    @test CLI.forced_record(job_options("/p"), R.GitHubVars()) === nothing
 end
 
 @testitem "why a job records" setup=[Package, Command] begin
     mktempdir() do dir
-        rec = joinpath(dir, "rec")
-        mkpath(rec)
+        mkpath(joinpath(dir, R.RECORDING_DIR))
         none = R.IgnoredPaths()
-        no_event = Dict{String,String}()
+        no_event = R.GitHubVars()
         files = Dict("data.txt" => "1")
         reason(o, now, ignore=none) = CLI.record_reason(o, now, ignore, no_event)
-        o = job_options(dir, rec)
-        @test reason(job_options(dir, rec; record=CLI.RECORD_ALWAYS), files) == "asked to record"
+        o = job_options(dir)
+        @test reason(job_options(dir; record=CLI.RECORD_ALWAYS), files) == "asked to record"
         @test reason(o, files) == "no recording"
-        write(joinpath(rec, CLI.TRACE_FILE), "V\t1\n")
+        write(R.recording_file(dir, R.TRACE_FILE), "V\t1\n")
         @test reason(o, files) == "the recording is of version 1, not $(R.TRACE_VERSION)"
-        write(joinpath(rec, CLI.TRACE_FILE), "V\t$(R.TRACE_VERSION)\n")
+        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\n")
         @test reason(o, files) == "the recording has no list of files"
-        R.write_digests(joinpath(rec, CLI.FILES_FILE), files)
+        R.write_digests(R.recording_file(dir, R.FILES_FILE), files)
         @test reason(o, files) === nothing
         @test reason(o, Dict("data.txt" => "2")) == "a file that the tests do not follow changed: data.txt"
         @test reason(o, Dict{String,String}()) == "a file that the tests do not follow changed: data.txt"
         # A file that is ignored now does not count, also when it was recorded.
         @test reason(o, Dict{String,String}(), R.IgnoredPaths(["*.txt"])) === nothing
         # A job that must record records whatever it finds.
-        @test CLI.record_reason(o, files, none, Dict(CLI.GITHUB_EVENT_NAME => "schedule")) == "a scheduled run records"
+        @test CLI.record_reason(o, files, none, R.GitHubVars(; event=R.SCHEDULE_EVENT)) == "a scheduled run records"
     end
-end
-
-@testitem "a recording inside the package is not a file of it" setup=[Package, Command] begin
-    @test CLI.recording_inside(job_options("/p", "/p/.rts")) == [".rts"]
-    @test CLI.recording_inside(job_options("/p", "/q/rts")) == String[]
-    @test CLI.recording_inside(job_options("/p", "/p")) == String[]
 end
 
 @testitem "the report of a selection, read by the job" setup=[Package, Command] begin
@@ -125,8 +113,8 @@ end
         @test w !== nothing && occursin("recordings are of version 1", w) && occursin("every job will record again", w)
         @test CLI.version_warning(joinpath(dir, "none.tsv")) === nothing
         # GitHub Actions shows a line `::warning::` as a warning of the run.
-        @test CLI.warning_line("w", Dict(CLI.GITHUB_ACTIONS => "true")) == "::warning::w"
-        @test CLI.warning_line("w", Dict{String,String}()) == "Warning: w"
+        @test CLI.warning_line("w", R.GitHubVars(; actions=true)) == "::warning::w"
+        @test CLI.warning_line("w", R.GitHubVars()) == "Warning: w"
     end
 end
 
@@ -142,7 +130,7 @@ end
     @test CLI.prefix_key(["prefix", "--key=linux 1.15"]) == "linux 1.15"
     mktempdir() do dir
         output = joinpath(dir, "output")
-        CLI.prefix_to_github(p, Dict(CLI.GITHUB_OUTPUT => output))
+        CLI.prefix_to_github(p, R.GitHubVars(; output))
         @test read(output, String) == "prefix=$p\n"
     end
 end
@@ -151,11 +139,11 @@ end
     mktempdir() do dir
         output, summary = joinpath(dir, "output"), joinpath(dir, "summary")
         r = CLI.JobReport(:selected, true, false, "", 2, 5, 12.34, nothing)
-        CLI.report_to_github(r, Dict(CLI.GITHUB_OUTPUT => output, CLI.GITHUB_STEP_SUMMARY => summary))
+        CLI.report_to_github(r, R.GitHubVars(; output, step_summary=summary))
         @test read(output, String) == "mode=selected\nupdated=false\npassed=true\n"
         @test occursin("2 of 5 test items ran", read(summary, String))
         # Nothing is written where GitHub Actions gives no file.
-        CLI.report_to_github(r, Dict{String,String}())
+        CLI.report_to_github(r, R.GitHubVars())
         @test read(output, String) == "mode=selected\nupdated=false\npassed=true\n"
     end
     text(r) = sprint(show, MIME"text/plain"(), r)

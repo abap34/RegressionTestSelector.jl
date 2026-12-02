@@ -291,20 +291,17 @@ end
     mktempdir() do dir
         pkg = fixture(dir, "NoCache", source, tests)
         write(joinpath(pkg, "src", "box.jl"), "struct Box\n    side::Int\nend\n")
-        trace = joinpath(dir, "trace.tsv")
-        recorded = record!(pkg, trace)
+        recorded = record!(pkg)
         @test recorded.ok
         recorded.ok || (@info "recording failed" recorded.output; return)
         edit!(pkg, joinpath("src", "NoCache.jl"), "name(x) = \"x\"" => "name(x) = \"y\"")
         # Selected as `run_tests` does, but loading every package from its source.
-        report = joinpath(dir, "report.tsv")
         load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')
         cmd = `$(Base.julia_cmd()) --startup-file=no --compiled-modules=no --project=$pkg $(joinpath(pkg, "test", "runtests.jl"))`
-        selected = run_julia(cmd, "JULIA_LOAD_PATH" => load_path, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace,
-            R.ENV_REPORT => report)
+        selected = run_julia(cmd, "JULIA_LOAD_PATH" => load_path, R.env_pairs(R.EnvVars(; mode=R.MODE_PLAN))...)
         @test selected.ok
         selected.ok || (@info "selection failed" selected.output; return)
-        @test chosen(read_plan(report)) == ["describe"]
+        @test chosen(read_plan(R.recording_file(pkg, R.REPORT_FILE))) == ["describe"]
     end
 end
 

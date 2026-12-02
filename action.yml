@@ -48,12 +48,13 @@ runs:
       env:
         RTS_KEY: ${{ inputs.key }}
       run: julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI prefix --key="$RTS_KEY"
-    # The newest recording that this job may read: of this branch, else of the
-    # default branch.  One recording is kept per commit: a later job of the
-    # same commit finds it and has nothing to save.
+    # The newest recording that this job may read, into the directory .rts of
+    # the package: of this branch, else of the default branch.  One recording
+    # is kept per commit: a later job of the same commit finds it and has
+    # nothing to save.
     - uses: actions/cache/restore@v4
       with:
-        path: ${{ runner.temp }}/rts-recording
+        path: ${{ inputs.project }}/.rts
         key: ${{ steps.cache.outputs.prefix }}${{ github.sha }}
         restore-keys: ${{ steps.cache.outputs.prefix }}
     - id: test
@@ -62,7 +63,6 @@ runs:
         RTS_PROJECT: ${{ inputs.project }}
         RTS_RECORD: ${{ inputs.record }}
         RTS_IGNORE: ${{ inputs.ignore }}
-        RTS_RECORDING: ${{ runner.temp }}/rts-recording
         # Empty in the event of a scheduled run, which records anyway.
         RTS_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
@@ -71,10 +71,10 @@ runs:
           if [ -n "$pattern" ]; then flags+=(--ignore="$pattern"); fi
         done <<< "$RTS_IGNORE"
         julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI ci "$RTS_PROJECT" \
-          --recording="$RTS_RECORDING" --record="$RTS_RECORD" --default-branch="$RTS_DEFAULT_BRANCH" "${flags[@]}"
+          --record="$RTS_RECORD" --default-branch="$RTS_DEFAULT_BRANCH" "${flags[@]}"
     # Also the recording of a run with failing test items: they run again until they pass.
     - if: always() && steps.test.outputs.updated == 'true'
       uses: actions/cache/save@v4
       with:
-        path: ${{ runner.temp }}/rts-recording
+        path: ${{ inputs.project }}/.rts
         key: ${{ steps.cache.outputs.prefix }}${{ github.sha }}
