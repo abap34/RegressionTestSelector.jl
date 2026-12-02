@@ -1,14 +1,16 @@
-using RegressionTestSelector
-using Test
-using Aqua
-using JET
+# A test item that runs other Julia processes is `@noskip`: what those
+# processes run is not what this process records.
 
-@testset "RegressionTestSelector.jl" begin
-    @testset "Code quality (Aqua.jl)" begin
-        Aqua.test_all(RegressionTestSelector)
-    end
-    @testset "Code linting (JET.jl)" begin
-        JET.test_package(RegressionTestSelector)
-    end
-    # Write your tests here.
-end
+using RegressionTestSelector
+
+include("setup.jl")
+include("sources.jl")
+include("definitions.jl")
+include("trace.jl")
+include("items.jl")
+include("select.jl")
+include("files.jl")
+include("cli.jl")
+include("selection.jl")
+include("regressions.jl")
+include("job.jl")

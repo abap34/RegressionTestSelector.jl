@@ -1,0 +1,132 @@
+@testsnippet Tree begin
+    # Writes `files` (path => text) under `dir`.
+    function write_files(dir, files)
+        for (path, text) in files
+            mkpath(dirname(joinpath(dir, path)))
+            write(joinpath(dir, path), text)
+        end
+        return dir
+    end
+end
+
+@testitem "the patterns of ignored files" setup=[Package] begin
+    ignored(path, patterns...) = R.ignored(path, R.IgnoredPaths(collect(patterns)))
+    @test ignored("docs/make.jl", "docs/**")
+    @test ignored("docs/src/index.md", "docs/**")
+    @test !ignored("docs", "docs/**")
+    @test ignored("README.md", "*.md")
+    @test !ignored("docs/README.md", "*.md")       # `*` stops at `/`
+    @test ignored("docs/README.md", "**.md")
+    @test ignored("LICENSE", "LICENSE*") && ignored("LICENSE.md", "LICENSE*")
+    @test !ignored("src/LICENSE", "LICENSE*")      # the whole path matches
+    @test ignored(".github/workflows/ci.yml", ".github/**")
+    @test !ignored("xgithub/ci.yml", ".github/**") # `.` is a dot
+    @test ignored("a+b(1).txt", "a+b(1).txt")      # and so is every other character
+    @test !ignored("aab1.txt", "a+b(1).txt")
+    @test ignored("x", "y", "x")
+    @test !ignored("x")
+end
+
+@testitem "the files that the test process follows" setup=[Package] begin
+    for path in ("src/A.jl", "src/sub/b.jl", "ext/AExt.jl", "ext/AExt/c.jl", "Project.toml", "Manifest.toml",
+        "JuliaProject.toml", "Manifest-v1.15.toml", "JuliaManifest-v1.15.toml", "test/Project.toml", "test/Manifest.toml")
+        @test R.followed_file(path)
+    end
+    for path in ("src/data.txt", "src/A.jl.orig", "test/runtests.jl", "test/data.csv", "deps/build.jl", "docs/make.jl",
+        "Artifacts.toml", "LocalPreferences.toml", "README.md", "docs/Project.toml", "test/sub/Project.toml", "A.jl")
+        @test !R.followed_file(path)
+    end
+    @test R.is_test_code("test/runtests.jl") && R.is_test_code("test/sub/a.jl")
+    @test !R.is_test_code("test/data.txt") && !R.is_test_code("src/A.jl")
+end
+
+@testitem "the code of a test file besides its declarations" setup=[Package] begin
+    @test R.test_code("""
+        @testsnippet S begin
+            x = 1
+        end
+        @testitem "a" setup=[S] begin
+            @test x == 1
+        end
+        @noskip @testitem "b" begin
+        end
+        RegressionTestSelector.@testitem "c" begin
+        end
+        include("other.jl")
+        """) == ""
+    @test R.test_code("using RegressionTestSelector, P\ninclude(\"a.jl\")\n") == "using RegressionTestSelector, P"
+    with_code = R.test_code("using P\nconst N = 3\n@testitem \"a\" begin\nend\n")
+    @test with_code == "using P\nconst N = 3"
+    # Line numbers and comments do not count; code does.
+    @test R.test_code("using P\n\n# a comment\nconst N = 3\n") == with_code
+    @test R.test_code("using P\nconst N = 4\n") != with_code
+    # An `include` that computes its file is code.
+    @test R.test_code("include(joinpath(@__DIR__, \"a.jl\"))") != ""
+    @test R.test_code("for f in readdir()\n    include(f)\nend") != ""
+    # A file that does not parse is its text.
+    @test R.test_code("f(x = \n") == "f(x = \n"
+    # Data that a test item reads from a `.jl` file is code.
+    @test R.test_code("1, 2, 3") != ""
+end
+
+@testitem "the files of a package, as paths relative to it" setup=[Package, Tree] begin
+    mktempdir() do dir
+        write_files(dir, ["src/A.jl" => "", "b.txt" => "", "test/c/d.txt" => "", ".git/HEAD" => "", ".git/x/y" => "",
+            "rec/trace.tsv" => "", ".github/ci.yml" => ""])
+        @test R.package_files(dir) == [".github/ci.yml", "b.txt", "rec/trace.tsv", "src/A.jl", "test/c/d.txt"]
+        @test R.package_files(dir; exclude=["rec"]) == [".github/ci.yml", "b.txt", "src/A.jl", "test/c/d.txt"]
+        # A link is a file of its own: a linked directory is not followed.
+        symlink(joinpath(dir, "test"), joinpath(dir, "linked"))
+        symlink(dir, joinpath(dir, "test", "loop"))
+        files = R.package_files(dir)
+        @test "linked" in files && "test/loop" in files
+        @test count(p -> endswith(p, "d.txt"), files) == 1
+        # It is known by where it points.
+        @test haskey(R.unfollowed_files(dir), "linked")
+        before = R.unfollowed_files(dir)["linked"]
+        rm(joinpath(dir, "linked"))
+        symlink(joinpath(dir, "src"), joinpath(dir, "linked"))
+        @test R.unfollowed_files(dir)["linked"] != before
+    end
+end
+
+@testitem "the digests of the files that the test process does not follow" setup=[Package, Tree] begin
+    mktempdir() do dir
+        write_files(dir, ["src/P.jl" => "module P end", "src/table.csv" => "1,2", "ext/E.jl" => "module E end",
+            "Project.toml" => "name = \"P\"", "Manifest.toml" => "", "test/Project.toml" => "",
+            "test/runtests.jl" => "using P\ninclude(\"items.jl\")\n", "test/items.jl" => "@testitem \"a\" begin\nend\n",
+            "test/sides.txt" => "2.0", "deps/build.jl" => "", "README.md" => "# P", ".git/HEAD" => "ref"])
+        files = R.unfollowed_files(dir)
+        @test sort!(collect(keys(files))) == ["README.md", "deps/build.jl", "src/table.csv", "test/runtests.jl", "test/sides.txt"]
+        @test all(d -> length(d) == 64, values(files))
+        @test sort!(collect(keys(R.unfollowed_files(dir; ignore=R.IgnoredPaths(["*.md", "deps/**"]))))) ==
+              ["src/table.csv", "test/runtests.jl", "test/sides.txt"]
+        # A test file is known by its code besides its declarations.
+        before = files["test/runtests.jl"]
+        write(joinpath(dir, "test", "runtests.jl"), "using P\n\ninclude(\"items.jl\")\ninclude(\"more.jl\")\n")
+        write(joinpath(dir, "test", "items.jl"), "@testitem \"a\" begin\n    @test true\nend\n")
+        now = R.unfollowed_files(dir)
+        @test now["test/runtests.jl"] == before
+        @test !haskey(now, "test/items.jl")
+        @test R.changed_file(files, now) === nothing
+        write(joinpath(dir, "test", "sides.txt"), "3.0")
+        @test R.changed_file(files, R.unfollowed_files(dir)) == "test/sides.txt"
+    end
+end
+
+@testitem "the first file that differs" setup=[Package] begin
+    @test R.changed_file(Dict("a" => "1"), Dict("a" => "1")) === nothing
+    @test R.changed_file(Dict("a" => "1", "b" => "2"), Dict("a" => "1", "b" => "3")) == "b"
+    @test R.changed_file(Dict("a" => "1"), Dict("a" => "1", "c" => "2")) == "c"
+    @test R.changed_file(Dict("b" => "1", "c" => "2"), Dict("c" => "2")) == "b"
+    @test R.changed_file(Dict{String,String}(), Dict{String,String}()) === nothing
+end
+
+@testitem "the digests of files read back as they were written" setup=[Package] begin
+    mktempdir() do dir
+        digests = Dict("a b/c.txt" => "00ff", "tab\there" => "11", "new\nline" => "22")
+        path = R.write_digests(joinpath(dir, "files.tsv"), digests)
+        @test R.read_digests(path) == digests
+        @test R.read_digests(R.write_digests(joinpath(dir, "none.tsv"), Dict{String,String}())) == Dict{String,String}()
+    end
+end

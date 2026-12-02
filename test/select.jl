@@ -1,0 +1,77 @@
+@testsnippet Decisions begin
+    # A recording of one test item `i`, which used the method 1 and the call
+    # signature 1, and passed.
+    recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip,
+        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [1], [:S], "@test f(x) == 1")
+    trace_with(r) = R.Trace("", String[], R.Definition[], R.Binding[],
+        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"])], Int[],
+        [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict(:S => "x = 1"),
+        r === nothing ? R.RecordedItem[] : [r], Pair{String,Float64}[])
+    test_item(; noskip=false) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block))
+    code = R.item_code(Dict(:S => "x = 1"), [:S], "@test f(x) == 1")
+    changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=nothing,
+        exports=nothing) =
+        R.Changes(R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
+            R.Touched(Set(touched_methods), Set(touched_signatures), types), exports)
+    why(c; r=recorded(), item=test_item(), code=code) = R.why_runs(trace_with(r), r, item, code, c)
+end
+
+@testitem "the first element that is not in another collection" setup=[Package] begin
+    @test R.first_missing([1, 2, 3], [1, 3]) == 2
+    @test R.first_missing([1, 2], [2, 1]) === nothing
+    @test R.first_missing(Int[], [1]) === nothing
+    @test R.changed_definition(["a", "b"], ["a", "b"]) === nothing
+    @test R.changed_definition(["a"], ["a", "b"]) == "b"
+    @test R.changed_definition(["a", "b"], ["a"]) == "b"
+    @test R.changed_definition(["a", "b"], ["b", "a"]) == "their order"
+    @test R.changed_definition(["a", "a"], ["a"]) == "their order"
+end
+
+@testitem "the definitions that every test item depends on" setup=[Package] begin
+    ds = [R.Definition(R.OTHER_KIND, "src/a.jl", "", R.NO_NAME, "const C = 1"),
+        R.Definition(R.TYPE_KIND, "src/a.jl", "", :T, "struct T end"),
+        R.Definition(R.OTHER_KIND, "src/b.jl", "M", R.NO_NAME, "include(\"c.jl\")")]
+    @test R.other_texts(ds) == ["src/a.jl: const C = 1", "src/b.jl: include(\"c.jl\")"]
+end
+
+@testitem "why a test item runs, in order" setup=[Package, Decisions] begin
+    none = changes()
+    @test why(none) == ""
+    @test why(none; r=nothing) == "new test item"
+    @test why(none; code="@test f(x) == 2") == "its code changed"
+    # A snippet is part of the code.
+    @test why(none; code=R.item_code(Dict(:S => "x = 2"), [:S], "@test f(x) == 1")) == "its code changed"
+    @test why(none; r=recorded(passed=false)) == "failed in the recorded run"
+    @test why(none; item=test_item(noskip=true)) == "@noskip"
+    @test startswith(why(changes(changed=[1])), "uses a changed method: Tuple{typeof(P.f), P.T} (src/P.jl:3)")
+    @test why(changes(changed=[2])) == ""       # a method that it did not use
+    @test why(changes(reached=[1])) == "its calls may reach an added method"
+    @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type: Tuple{typeof(P.f), P.T}"
+    @test why(changes(touched_signatures=[1])) == "its calls involve a changed type"
+    @test why(changes(types=R.names_pattern(["f"], false))) == "its code names a name that a changed type reaches"
+    @test why(changes(types=R.names_pattern(["g"], false))) == ""
+    @test why(changes(exports=R.names_pattern(["f"], false))) == "its code names a name whose export changed"
+    # The first reason is given.
+    @test why(changes(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"
+    @test startswith(why(changes(changed=[1], touched_methods=[1])), "uses a changed method")
+end
+
+@testitem "a selection that runs everything says why for every test item" setup=[Package] begin
+    items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a", "b")]
+    s = R.select_all(items, "because")
+    @test s.scope === :all && s.reason == "because"
+    @test all(d -> d.run && d.why == "because", values(s.decisions))
+    @test sort!(collect(keys(s.decisions))) == ["a", "b"]
+end
+
+@testitem "the report of a selection" setup=[Package] begin
+    items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a\tb", "c")]
+    s = R.Selection(:some, "", Dict("a\tb" => R.Decision(true, "its code changed"), "c" => R.Decision(false, "")))
+    mktempdir() do dir
+        path = R.write_report(joinpath(dir, "report.tsv"), s, items, 0.5)
+        lines = [split(l, '\t') for l in eachline(path)]
+        @test lines[1][1:3] == [R.REPORT_SCOPE, "some", ""]
+        @test [(R.unfield(l[2]), l[3], R.unfield(l[4])) for l in lines[2:end]] ==
+              [("a\tb", R.REPORT_RUN, "its code changed"), ("c", R.REPORT_SKIP, "")]
+    end
+end

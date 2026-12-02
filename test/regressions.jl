@@ -1,0 +1,247 @@
+@testsnippet Regressions begin
+    """
+        check_regression(pkg, file, edit, expected; extra=String[])
+
+    Records the package `pkg`, whose test items pass, changes its file
+    `file` (relative to it) by `edit`, and checks that the change makes the
+    test items `expected` fail as they say (`(name, passes, fails, errors)`,
+    in the order of the run) and that a selection runs every one of them.
+    `extra` are more environments to load packages from.
+    """
+    function check_regression(pkg, file, edit, expected; extra=String[])
+        dir = dirname(pkg)
+        trace = joinpath(dir, "trace.tsv")
+        baseline = record!(pkg, trace; extra)
+        @test baseline.ok
+        baseline.ok || (@info "recording failed" baseline.output; return)
+        recorded = R.read_trace(trace)
+        @test [i.name for i in recorded.items] == first.(expected)
+        @test all(i -> R.passed(i.outcome), recorded.items)
+
+        plan = planned(pkg, trace, file => edit; extra)
+
+        # Recording the changed package runs every test item and keeps its
+        # outcome.  The counts tell the failures apart from an error of the
+        # process.
+        edit!(pkg, file, edit)
+        changed_trace = joinpath(dir, "changed.tsv")
+        @test !record!(pkg, changed_trace; extra).ok
+        changed = R.read_trace(changed_trace)
+        @test [(i.name, i.outcome.passes, i.outcome.fails, i.outcome.errors) for i in changed.items] == expected
+
+        # Every test item that fails is selected.
+        @test chosen(plan) == sort(first.(expected))
+        return plan
+    end
+
+    # A package `CasePkg` whose one test item `regression` runs `body`.
+    case_package(dir, source, body; imports="") =
+        fixture(dir, "CasePkg", source, "@testitem \"regression\" begin\n    $body\nend"; imports)
+
+    const CASE_SOURCE = "src/CasePkg.jl"
+end
+
+@noskip @testitem "a changed type reaches constants through other constants" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            struct T
+                x::Int64
+            end
+            const C = sizeof(T)
+            const D = C
+            export D
+            """, "@test D == 8")
+        check_regression(pkg, CASE_SOURCE, "    x::Int64" => "    x::Int64\n    y::Int64", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "types of one name in two modules stay apart" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            module A
+            struct T
+                x::Int64
+            end
+            end
+            module B
+            struct T
+                y::Int64
+            end
+            end
+            """, "@test sizeof(CasePkg.A.T) == 8")
+        check_regression(pkg, CASE_SOURCE, "    x::Int64" => "    x::Int64\n    z::Int64", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "export changed to public changes what using brings in" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, "export answer\nanswer() = 42", "@test answer() == 42")
+        check_regression(pkg, CASE_SOURCE, "export answer" => "public answer", [("regression", 0, 0, 1)])
+    end
+end
+
+@noskip @testitem "a submodule's export does not hide a removed export" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            export answer
+            answer() = 42
+            module Inner
+            export answer
+            answer() = 1
+            end
+            """, "@test answer() == 42")
+        check_regression(pkg, CASE_SOURCE, "export answer\nanswer() = 42" => "answer() = 42", [("regression", 0, 0, 1)])
+    end
+end
+
+@noskip @testitem "a changed parameter of a supertype changes its subtypes" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            abstract type Parent{T} end
+            struct Child <: Parent{Int64} end
+            export Parent
+            """, "@test length(Main.InteractiveUtils.subtypes(Parent{Int64})) == 1"; imports=", InteractiveUtils")
+        check_regression(pkg, CASE_SOURCE, "Child <: Parent{Int64}" => "Child <: Parent{Float64}", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "the condition of an import can change a global" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            if (global choice = 1; true)
+                using Base: sqrt
+            end
+            export choice
+            """, "@test choice == 1")
+        check_regression(pkg, CASE_SOURCE, "global choice = 1" => "global choice = 2", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "the module that the GitHub Action runs loads" setup=[Package, Processes] begin
+    action = read(joinpath(ROOT, "action.yml"), String)
+    entry = match(r"-m\s+([A-Za-z_][A-Za-z_0-9.]*)\s+ci\b", action)
+    @test entry !== nothing
+    if entry !== nothing
+        load_path = "@" * (Sys.iswindows() ? ";" : ":") * "@stdlib"
+        # Loads the module without running its command.
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$ROOT -e $("using " * entry.captures[1])`
+        @test run_julia(cmd, "JULIA_LOAD_PATH" => load_path).ok
+        # Its command line says how to use it.
+        usage = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m $(entry.captures[1]) ci`,
+            "JULIA_LOAD_PATH" => load_path)
+        @test !usage.ok && occursin("usage:", usage.output)
+    end
+end
+
+@testsnippet Auxiliary begin
+    # A package `ExtraPkg` under `dir` that uses `CasePkg` and holds `source`.
+    function auxiliary_package(dir, source)
+        pkg = joinpath(dir, "ExtraPkg")
+        mkpath(joinpath(pkg, "src"))
+        write(joinpath(pkg, "Project.toml"), """
+            name = "ExtraPkg"
+            uuid = "$(fixture_uuid("ExtraPkg"))"
+            version = "0.1.0"
+            [deps]
+            CasePkg = "$(fixture_uuid("CasePkg"))"
+            """)
+        write(joinpath(pkg, "src", "ExtraPkg.jl"), "module ExtraPkg\nusing CasePkg\n$source\nend\n")
+        return pkg
+    end
+end
+
+@noskip @testitem "a generator of another package counts for every test item that uses it" setup=[Package, Processes, Regressions, Auxiliary] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            struct T end
+            helper(::Type{T}) = 1
+            export T, helper
+            """, "@test true")
+        extra = auxiliary_package(dir, """
+            @generated function wrapper(::Type{T}) where T
+                value = CasePkg.helper(T)
+                return :(\$value)
+            end
+            """)
+        write(joinpath(pkg, "test", "runtests.jl"), """
+            using RegressionTestSelector, CasePkg, ExtraPkg
+            @testitem "first" begin
+                @test Main.ExtraPkg.wrapper(T) isa Int
+            end
+            @testitem "second" begin
+                @test Main.ExtraPkg.wrapper(T) == 1
+            end
+            """)
+        check_regression(pkg, CASE_SOURCE, "helper(::Type{T}) = 1" => "helper(::Type{T}) = 2",
+            [("first", 1, 0, 0), ("second", 0, 1, 0)]; extra=[extra])
+    end
+end
+
+@noskip @testitem "a package that is no longer loaded changes the environment" setup=[Package, Processes, Regressions, Auxiliary] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            struct T end
+            function f end
+            export T, f
+            """, "@test f(T()) == 1"; imports=", ExtraPkg")
+        extra = auxiliary_package(dir, "CasePkg.f(::CasePkg.T) = 1")
+        plan = check_regression(pkg, "test/runtests.jl", ", ExtraPkg" => "", [("regression", 0, 0, 1)]; extra=[extra])
+        @test plan.scope == "all" && occursin("ExtraPkg", plan.reason)
+    end
+end
+
+@noskip @testitem "an array in the code of a method is compared with its shape" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            macro literal(n)
+                value = n == 1 ? [1, 2] : reshape([1, 2], 1, 2)
+                return QuoteNode(value)
+            end
+            f() = @literal 1
+            export f
+            """, "@test size(f()) == (2,)")
+        check_regression(pkg, CASE_SOURCE, "f() = @literal 1" => "f() = @literal 2", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "a macro of another module is not known by its name alone" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            module Markers
+            macro inline(ex)
+                return esc(quote
+                    global choice = \$(ex.args[2])
+                    \$ex
+                end)
+            end
+            end
+            Markers.@inline unused() = 1
+            export choice
+            """, "@test choice == 1")
+        check_regression(pkg, CASE_SOURCE, "Markers.@inline unused() = 1" => "Markers.@inline unused() = 2",
+            [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "a macro of the package with a known name is code that runs" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            macro inline(ex)
+                return esc(quote
+                    global choice = \$(ex.args[2])
+                    \$ex
+                end)
+            end
+            @inline unused() = 1
+            export choice
+            """, "@test choice == 1")
+        check_regression(pkg, CASE_SOURCE, "@inline unused() = 1" => "@inline unused() = 2", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "a test item that uses its line runs when it moves" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, "f() = 1\nexport f", "@test (@__LINE__) == 3")
+        check_regression(pkg, "test/runtests.jl", "@testitem" => "\n@testitem", [("regression", 0, 1, 0)])
+    end
+end

@@ -1,0 +1,217 @@
+@testsnippet Kinds begin
+    # A package with a type hierarchy, constants, macros (one of which writes
+    # a closure into the test item), a generated function, and test items
+    # that use each of them.
+    const SOURCE = """
+        export Shape, Square, Circle, area, perimeter, describe, @twice, @squares, unit_square, SIDES
+
+        abstract type Shape end
+
+        struct Square <: Shape
+            a::Float64
+        end
+
+        struct Circle <: Shape
+            r::Float64
+        end
+
+        struct Box
+            inner::Circle
+        end
+
+        const SIDES = 4
+
+        area(s::Square) = s.a * s.a
+        area(c::Circle) = pi * c.r * c.r
+        perimeter(s::Square) = SIDES * s.a
+        describe(s::Shape) = string(nameof(typeof(s)), " ", area(s))
+        unit_square() = Square(1.0)
+        boxed_area(b::Box) = area(b.inner)
+
+        macro twice(ex)
+            return :(2 * \$(esc(ex)))
+        end
+
+        macro squares(n)
+            return :(map(i -> i^2, 1:\$(esc(n))))
+        end
+
+        @generated function fieldsum(x)
+            return :(+(0.0, \$([:(x.\$f) for f in fieldnames(x)]...)))
+        end
+        """
+    const TESTS = """
+        @testsnippet Two begin
+            const S = Square(2.0)
+        end
+        @testitem "square" setup=[Two] begin
+            @test area(S) == 4.0
+        end
+        @testitem "circle" begin
+            @test area(Circle(1.0)) ≈ pi
+        end
+        @testitem "perimeter" begin
+            @test perimeter(Square(1.0)) == 4.0
+        end
+        @testitem "describe" begin
+            @test startswith(describe(Circle(1.0)), "Circle")
+        end
+        @testitem "macro" begin
+            @test @twice(3) == 6
+        end
+        @testitem "closure of a macro" begin
+            @test @squares(3) == [1, 4, 9]
+        end
+        @testitem "generated" begin
+            @test SelectionKinds.fieldsum(Square(2.0)) == 2.0
+        end
+        @testitem "constant" begin
+            @test SIDES == 4
+        end
+        @testitem "unit" begin
+            @test unit_square().a == 1.0
+        end
+        @testitem "box" begin
+            @test SelectionKinds.boxed_area(SelectionKinds.Box(Circle(1.0))) ≈ pi
+        end
+        @testitem "plain" begin
+            @test 1 + 1 == 2
+        end
+        @noskip @testitem "always" begin
+            @test true
+        end
+        """
+    const SRC = "src/SelectionKinds.jl"
+    const RUNTESTS = "test/runtests.jl"
+    # What a selection runs besides the `@noskip` test item, which runs every time.
+    function chosen_besides_noskip(plan)
+        @test get(plan.items, "always", "") == "@noskip"
+        return filter(!=("always"), chosen(plan))
+    end
+end
+
+@noskip @testitem "a change of each kind runs the test items that it can affect" setup=[Package, Processes, Kinds] begin
+    mktempdir() do dir
+        pkg = fixture(dir, "SelectionKinds", SOURCE, TESTS)
+        trace = joinpath(dir, "trace.tsv")
+        recorded = record!(pkg, trace)
+        @test recorded.ok
+        recorded.ok || (@info "recording failed" recorded.output; return)
+        @test length(R.read_trace(trace).items) == 12
+        runs(edits...) = chosen_besides_noskip(planned(pkg, trace, edits...))
+
+        @testset "nothing changed" begin
+            @test runs() == String[]
+            @test runs(SRC => ("export Shape" => "# A comment.\nexport Shape")) == String[]
+            @test runs(SRC => ("abstract type" => "\n\n\nabstract type")) == String[]
+        end
+        @testset "the body of a method" begin
+            @test runs(SRC => ("s.a * s.a" => "s.a * s.a + 0")) == ["square"]
+            @test runs(SRC => ("pi * c.r * c.r" => "pi * c.r^2")) == ["box", "circle", "describe"]
+        end
+        @testset "a method that is gone" begin
+            @test runs(SRC => ("boxed_area(b::Box) = area(b.inner)" => "")) == ["box"]
+        end
+        @testset "an added method, by the calls that it may take over" begin
+            # The closure that `@squares` writes into its test item is no function of the package.
+            @test runs(SRC => ("const SIDES = 4" => "const SIDES = 4\narea(x::Int) = x")) == String[]
+            @test runs(SRC => ("const SIDES = 4" => "const SIDES = 4\narea(x) = 0.0")) == ["box", "circle", "describe", "square"]
+        end
+        @testset "a docstring is not code" begin
+            @test runs(SRC => ("area(s::Square)" => "\"The area.\"\narea(s::Square)")) == String[]
+        end
+        @testset "a macro is a definition that runs when the package loads: everything runs" begin
+            for edit in (":(2 * " => ":(3 * ", "i -> i^2" => "i -> i^3")
+                plan = planned(pkg, trace, SRC => edit)
+                @test plan.scope == "all" && startswith(plan.reason, "a definition that is not a method changed: $SRC: macro")
+            end
+        end
+        @testset "a generated function" begin
+            @test runs(SRC => ("+(0.0, " => "+(1.0, ")) == ["generated"]
+        end
+        @testset "a type: the test items that may touch it" begin
+            @test runs(SRC => ("    a::Float64" => "    a::Float64\n    b::Int")) == ["generated", "perimeter", "square", "unit"]
+            # `Box` holds a `Circle`.
+            @test runs(SRC => ("    r::Float64" => "    r::Float64\n    s::Int")) == ["box", "circle", "describe"]
+            @test runs(SRC => ("    inner::Circle" => "    inner::Shape")) == ["box"]
+            # A type that leaves its supertype: `describe(::Shape)` no longer takes it.
+            @test runs(SRC => ("struct Circle <: Shape" => "struct Circle")) == ["box", "circle", "describe"]
+            # An added subtype changes the subtypes of its supertype.
+            @test runs(SRC => ("struct Box" => "struct Triangle <: Shape end\n\nstruct Box")) == ["describe"]
+        end
+        @testset "imports and exports" begin
+            @test runs(SRC => ("abstract type" => "using Base: sqrt\n\nabstract type")) == String[]
+            @test runs(SRC => ("area, perimeter, describe" => "area, describe")) == ["perimeter"]
+        end
+        @testset "a constant runs everything" begin
+            plan = planned(pkg, trace, SRC => ("const SIDES = 4" => "const SIDES = 5"))
+            @test plan.scope == "all"
+            @test startswith(plan.reason, "a definition that is not a method changed")
+            @test length(plan.items) == 12
+        end
+        @testset "the code of the test items" begin
+            @test runs(RUNTESTS => ("perimeter(Square(1.0)) == 4.0" => "perimeter(Square(2.0)) == 8.0")) == ["perimeter"]
+            @test runs(RUNTESTS => ("const S = Square(2.0)" => "const S = Square(1.0 + 1.0)")) == ["square"]
+            plan = planned(pkg, trace, RUNTESTS => ("@testitem \"plain\"" => "@testitem \"new\" begin\n    @test true\nend\n@testitem \"plain\""))
+            @test chosen_besides_noskip(plan) == ["new"]
+            @test plan.items["new"] == "new test item"
+        end
+    end
+end
+
+@noskip @testitem "the test items run when the process exits, in the mode of its variables" setup=[Package, Processes] begin
+    tests = """
+        @testitem "passes" begin
+            @test RunModes.double(2) == 4
+        end
+        @testitem "fails" begin
+            @test RunModes.double(2) == 5
+        end
+        """
+    mktempdir() do dir
+        pkg = fixture(dir, "RunModes", "double(x) = 2x", tests)
+        plain = run_tests(pkg)
+        @test !plain.ok
+        @test occursin("passes", plain.output) && occursin("fails", plain.output)
+        trace = joinpath(dir, "trace.tsv")
+        recorded = record!(pkg, trace)
+        @test !recorded.ok
+        t = R.read_trace(trace)
+        @test [(i.name, i.outcome.passes, i.outcome.fails) for i in t.items] == [("passes", 1, 0), ("fails", 0, 1)]
+        # A selection runs the test item that failed in the recorded run.
+        selected = run_tests(pkg, R.ENV_MODE => R.MODE_SELECT, R.ENV_TRACE => trace)
+        @test !selected.ok
+        @test occursin("1 of 2 test items run", selected.output)
+        plan = planned(pkg, trace)
+        @test plan.items == Dict("fails" => "failed in the recorded run")
+        # Fixed, every test item passes.
+        edit!(pkg, "test/runtests.jl", "double(2) == 5" => "double(2) == 4")
+        @test run_tests(pkg).ok
+        @test run_tests(pkg, R.ENV_MODE => R.MODE_SELECT, R.ENV_TRACE => trace).ok
+        # Test files that fail to load run no test item.
+        write(joinpath(pkg, "test", "runtests.jl"), read(joinpath(pkg, "test", "runtests.jl"), String) * "error(\"broken\")\n")
+        broken = run_tests(pkg)
+        @test !broken.ok
+        @test occursin("broken", broken.output)
+        @test !occursin("Test Summary", broken.output)
+    end
+end
+
+@noskip @testitem "the example package Shapes" setup=[Package, Processes] begin
+    mktempdir() do dir
+        pkg = joinpath(dir, "Shapes")
+        cp(joinpath(ROOT, "test", "fixtures", "Shapes"), pkg)
+        trace = joinpath(dir, "trace.tsv")
+        @test record!(pkg, trace).ok
+        @test [i.name for i in R.read_trace(trace).items] == ["circle", "square", "perimeter"]
+        runs(edit) = chosen(planned(pkg, trace, "src/Shapes.jl" => edit))
+        @test runs("area(s::Square) = s.a * s.a" => "area(s::Square) = s.a * s.a + 0") == ["square"]
+        @test runs("perimeter(s::Square) = 4 * s.a" => "perimeter(s::Square) = 4 * s.a\narea(x::Real) = x") == String[]
+        @test runs("perimeter(s::Square) = 4 * s.a" => "perimeter(s::Square) = 4 * s.a\narea(x) = 0.0") == ["circle", "square"]
+        @test runs("    a::Float64" => "    a::Float64\n    b::Int") == ["perimeter", "square"]
+        # An inner constructor is a method, not a part of the type's shape.
+        @test runs("    a::Float64" => "    a::Float64\n    Square(a::Float64) = new(abs(a))") == ["perimeter", "square"]
+        @test runs("export Circle" => "using Base: sqrt\nexport Circle") == String[]
+        @test runs("area, perimeter" => "area") == ["perimeter"]
+    end
+end

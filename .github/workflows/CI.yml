@@ -1,0 +1,31 @@
+# The tests of the selector itself, on the Julia that it supports (1.15, now
+# the nightly build), on Linux and macOS, run by the action of this
+# repository: a push to main and the weekly run record every test item, and
+# a pull request runs the ones that its change can affect.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1"        # every Monday, for the changes of nightly
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: nightly
+      - uses: julia-actions/cache@v2
+      - uses: ./
+        with:
+          ignore: |
+            README.md
+            LICENSE
+            .github/**
