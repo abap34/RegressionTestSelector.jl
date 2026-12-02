@@ -49,15 +49,16 @@ end
 
 `definitions` with the types that each type definition names here, as
 `Module.Name`: the types of the package with that name, in a module whose
-name ends with the modules that hold the definition inside its file.  A file
-that another one includes does not say its module: `T` at the top of it is
-every type named `T`.
+name ends with the name of the definition's module (`Scope`).  That is its
+full name when the module is known; else the modules that hold the
+definition inside its file, and `T` at the top of such a file is every type
+named `T`.
 """
 function with_type_names(t::Target, definitions::Vector{Definition})
     by_name = Dict{Symbol,Vector{String}}()
     foreach(T -> push!(get!(Vector{String}, by_name, T.name.name), qualified_name(T)), own_types(t))
     named(d::Definition) = filter(q -> is_named(q, d), get(by_name, d.name, String[]))
-    return Definition[d.kind == TYPE_KIND ? Definition(d.kind, d.file, d.mod, d.name, d.text, named(d)) : d
+    return Definition[d.kind == TYPE_KIND ? Definition(d.kind, d.file, d.mod, d.name, d.text, named(d), d.uses) : d
                       for d in definitions]
 end
 
@@ -201,16 +202,17 @@ end
 
 # Adds the constants that top-level code computes from one of `names`, and
 # from those constants in turn, until no constant is added: `const C =
-# sizeof(T)` and `const D = C` both change with `T`.  A reason when such code
-# is not a constant, else nothing.
+# sizeof(T)` and `const D = C` both change with `T`.  Code reads a name when
+# the name is among the names that it uses (`Definition`), by its last part:
+# `M.T` uses `T`.  A reason when such code is not a constant, else nothing.
 function computed_constants!(names::Set{String}, t::Target, now::Vector{Definition})
     pending = collect(names)          # the names whose readers are not followed yet
     followed = falses(length(now))    # the definitions already followed
     while !isempty(pending)
-        pattern = names_pattern(unique!(map(last_part, pending)), false)
+        wanted = Set{Symbol}(Symbol(last_part(n)) for n in pending)
         empty!(pending)
         for (i, d) in enumerate(now)
-            (d.kind == OTHER_KIND && !followed[i] && occursin(pattern, d.text)) || continue
+            (d.kind == OTHER_KIND && !followed[i] && any(in(wanted), d.uses)) || continue
             followed[i] = true
             constant = defined_constant(Meta.parse(d.text))
             constant === nothing && return "top-level code that names a changed type: $(d.file): $(d.text)"

@@ -245,3 +245,86 @@ end
         check_regression(pkg, "test/runtests.jl", "@testitem" => "\n@testitem", [("regression", 0, 1, 0)])
     end
 end
+
+@noskip @testitem "a constant that a macro computes from a type changes with the type" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            struct T
+                a::Int
+            end
+            macro nbytes(name)
+                sizeof(Core.eval(__module__, name))
+            end
+            const C = @nbytes T
+            f() = C
+            export f
+            """, "@test f() == 8")
+        check_regression(pkg, CASE_SOURCE, "    a::Int" => "    a::Int\n    b::Int", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "what an import makes the name of a macro mean is recorded" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            using Base: @eval as @value
+            const C = @value true
+            f() = C
+            export f
+            """, "@test f() === true")
+        # `Test`, whose macro the change imports, is a dependency of the package.
+        open(io -> println(io, "[deps]\nTest = \"", Base.PkgId(Test).uuid, "\""), joinpath(pkg, "Project.toml"), "a")
+        check_regression(pkg, CASE_SOURCE, "using Base: @eval as @value" => "using Test: @test as @value",
+            [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "what a macro of the package does while it expands is followed" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            macro choose(ex)
+                Core.eval(__module__, :(global choice = \$(ex.args[2])))
+                esc(ex)
+            end
+            @choose unused() = 1
+            value() = choice
+            export value
+            """, "@test value() == 1")
+        check_regression(pkg, CASE_SOURCE, "@choose unused() = 1" => "@choose unused() = 2", [("regression", 0, 1, 0)])
+    end
+end
+
+@noskip @testitem "reading the code does not expand a macro of the package again" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            const EXPANSIONS = Ref(0)
+            macro counted(ex)
+                EXPANSIONS[] += 1
+                esc(ex)
+            end
+            @counted double(x) = 2x
+            export EXPANSIONS
+            """, "@test EXPANSIONS[] == 1")
+        trace = joinpath(dir, "trace.tsv")
+        recorded = record!(pkg, trace)
+        @test recorded.ok
+        recorded.ok || (@info "recording failed" recorded.output; return)
+        # Nor is the macro a method that the test item used.
+        @test isempty(only(R.read_trace(trace).items).methods)
+        # A selection that runs the test item leaves the package as loading left it.
+        edit!(pkg, CASE_SOURCE, "2x" => "3x")
+        selected = run_tests(pkg, R.ENV_MODE => R.MODE_SELECT, R.ENV_TRACE => trace)
+        @test selected.ok
+        @test occursin("1 of 1 test items run", selected.output)
+    end
+end
+
+@noskip @testitem "a file of src that the package includes while it runs is read" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            load_extra() = include(joinpath(@__DIR__, "extra.jl"))
+            export load_extra
+            """, "load_extra()\n    @test CasePkg.LIMIT == 10")
+        write(joinpath(pkg, "src", "extra.jl"), "const LIMIT = 10\n")
+        check_regression(pkg, joinpath("src", "extra.jl"), "LIMIT = 10" => "LIMIT = 20", [("regression", 0, 1, 0)])
+    end
+end

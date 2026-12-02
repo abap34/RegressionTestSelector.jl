@@ -34,12 +34,14 @@ struct Recorder
 end
 
 function Recorder(t::Target)
-    # What loading the package and declaring the tests dispatched is no test item's.
-    take_dispatched!(t)
     loaded = Method[m for m in own_methods(t) if any(has_live_code, method_instances(m))]
-    sources = package_sources(t.dir)
-    return Recorder(t, environment(t), with_type_names(t, sources.definitions), bindings(t, sources.names), loaded,
-        Dispatched[], Ref(0.0))
+    sources = package_sources(t)
+    definitions = with_type_names(t, sources.definitions)
+    meanings = bindings(t, sources.names)
+    # What loading the package, declaring the tests and reading its sources
+    # dispatched is no test item's.
+    take_dispatched!(t)
+    return Recorder(t, environment(t), definitions, meanings, loaded, Dispatched[], Ref(0.0))
 end
 
 # What a test item dispatched is taken when it ends.  Between test items, the

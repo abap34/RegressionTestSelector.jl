@@ -2,7 +2,7 @@
     # A recording that holds `definitions` and nothing else.
     trace_of(definitions::Vector{R.Definition}) = R.Trace("", String[], definitions, R.Binding[], R.RecordedMethod[],
         Int[], R.RecordedSignature[], Dict{Symbol,String}(), R.RecordedItem[], Pair{String,Float64}[])
-    definitions_of(code::String) = R.collect!(R.Sources(), "f.jl", "", Meta.parseall(code)).definitions
+    definitions_of(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ""), Meta.parseall(code)).definitions
 end
 
 @testitem "a name is matched whole" setup=[Package] begin
@@ -46,6 +46,25 @@ end
     @test !R.is_named("Pkg.TT", d("", :T))
     @test !R.is_named("Pkg.XA.T", d("A", :T))
     @test R.is_named("Pkg.A.B.T", d("A.B", :T))
+    # The full name of a module that is known is the module of the type.
+    @test R.is_named("Pkg.A.T", d("Pkg.A", :T))
+    @test !R.is_named("Pkg.B.T", d("Pkg", :T))
+end
+
+@testitem "a constant computed from a changed name is found by the names that its code uses" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    other(text, uses) = R.Definition(R.OTHER_KIND, "f.jl", "RegressionTestSelector", R.NO_NAME, text, String[], uses)
+    changed() = Set(["RegressionTestSelector.Changed"])
+    # `TRACE_VERSION` is a constant of the package: computed from `Changed`, it changes with it.
+    names = changed()
+    @test R.computed_constants!(names, t, [other("const TRACE_VERSION = string(Changed)", [:Changed, :TRACE_VERSION, :string])]) === nothing
+    @test "RegressionTestSelector.TRACE_VERSION" in names
+    # Code that has the name in a string does not use it.
+    names = changed()
+    @test R.computed_constants!(names, t, [other("const TRACE_VERSION = \"Changed\"", [:TRACE_VERSION])]) === nothing
+    @test names == changed()
+    # Code that uses it and is not a constant: a reason to run every test item.
+    @test R.computed_constants!(changed(), t, [other("register(Changed)", [:Changed, :register])]) isa String
 end
 
 @testitem "the names whose export changed" setup=[Package, Traces] begin

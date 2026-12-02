@@ -1,6 +1,7 @@
 @testsnippet Definitions begin
-    # The definitions of `code`, as the file `f.jl` at the top of a package.
-    definitions(code::String) = R.collect!(R.Sources(), "f.jl", "", Meta.parseall(code))
+    # The definitions of `code`, as the file `f.jl` at the top of a package
+    # whose module is a new one, where the macros and functions of `Base` are.
+    definitions(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ""), Meta.parseall(code))
     kinds(code::String) = [(d.kind, d.text) for d in definitions(code).definitions]
 end
 
@@ -42,10 +43,92 @@ end
         "\"doc\"\nf(x) = 1", "@generated function g(x)\n    :(x)\nend", "f(x; k=1) = k")
         @test isempty(definitions(code).definitions)
     end
+    # As it is written, for the inner constructors in the body of a type.
     @test R.is_method_definition(Meta.parse("f(x) = 1"))
     @test !R.is_method_definition(Meta.parse("f = 1"))
     @test !R.is_method_definition(Meta.parse("const f = x -> 1"))
     @test !R.is_method_definition(Meta.parse("@eval f(x) = 1"))
+end
+
+@testitem "a statement defines only methods when its lowered code says so" setup=[Package] begin
+    pkg = Module(:Pkg)
+    Core.eval(pkg, quote
+        macro pass(ex)
+            esc(ex)
+        end
+        macro twice(name)
+            esc(:($name(x) = 2x))
+        end
+        const EXPANSIONS = Ref(0)
+        macro counted(ex)
+            EXPANSIONS[] += 1
+            esc(ex)
+        end
+        signature_type() = Int
+        function declared end
+    end)
+    definitions(code) = R.collect!(R.Sources(), "f.jl", R.Scope(pkg, ""), Meta.parseall(code)).definitions
+    # The forms that lowering gives a method, also with a macro of `Base`: no
+    # definition.  A function that a statement declares is one of the loaded
+    # package.
+    for code in ("@static if true\n    f(x) = 1\nend", "Base.@assume_effects :foldable f(x::Int) = 1",
+        "function declared end", "f(x) = (y -> y + x)(1)", "f(x::Vector{<:Real}) = 1", "f(x; k=1) = k",
+        "f(::Val{1}) = 1")
+        @test isempty(definitions(code))
+    end
+    # Code that runs while the package loads, also where it builds a signature
+    # or around a method: an `other` definition.
+    for code in ("f(x::signature_type()) = 1", "if rand() < 2\n    f() = 1\nend", "@pass const c = 1",
+        "macro m(x)\n    x\nend", "const f = x -> 1", "global y", "for T in (:A, :B)\n    @eval f(::Val{\$T}) = 1\nend")
+        @test [d.kind for d in definitions(code)] == [R.OTHER_KIND]
+    end
+    # A macro of the package is not expanded, also where it would return a
+    # method definition: what it does while it expands is not in that code,
+    # and expanding it again would do it again in the loaded package.
+    for code in ("@pass g(x) = x", "@twice h", "@counted g(x) = x")
+        @test [d.kind for d in definitions(code)] == [R.OTHER_KIND]
+    end
+    @test pkg.EXPANSIONS[] == 0
+    # A statement whose module is not known is classified as it is written.
+    unknown(code) = R.collect!(R.Sources(), "f.jl", R.Scope(nothing, ""), Meta.parseall(code)).definitions
+    @test isempty(unknown("f(x) = 1")) && isempty(unknown("@inline f(x) = 1"))
+    @test [d.kind for d in unknown("@pass g(x) = x")] == [R.OTHER_KIND]
+    # A global that the package does not bind as a function is not declared by a method definition.
+    @test [d.kind for d in definitions("function undeclared end")] == [R.OTHER_KIND]
+end
+
+@testitem "a statement in a module of the package is lowered in that module" setup=[Package] begin
+    pkg = Module(:Pkg)
+    Core.eval(pkg, :(module Inner
+        function declared end
+    end))
+    # `Inner` is defined after this test item began to run: what reads it runs
+    # in the latest world, as the selection does after the package loaded.
+    collected(code) = Base.invokelatest(R.collect!, R.Sources(), "f.jl", R.Scope(pkg), Meta.parseall(code))
+    inner_module = Base.invokelatest(getglobal, pkg, :Inner)
+    # `declared` is a function of `Inner`, not of `Pkg`: declaring it is a method definition only in `Inner`.
+    s = collected("module Inner\nfunction declared end\nconst C = 1\nend")
+    @test [(d.mod, d.text) for d in s.definitions] == [(string(pkg), "module Inner"), (string(inner_module), "const C = 1")]
+    @test [d.kind for d in collected("function declared end").definitions] == [R.OTHER_KIND]
+    # A docstring of the module is left out, and its statements are read one by one.
+    documented = collected("\"doc\"\nmodule Inner\nconst C = 1\nend")
+    @test [d.text for d in documented.definitions] == ["module Inner", "const C = 1"]
+end
+
+@testitem "the names that a statement uses are those it is written with and those of its lowered code" setup=[Package, Definitions] begin
+    uses(code) = only(definitions(code).definitions).uses
+    computed = uses("const C = let local_name = 1\n    local_name + D\nend")
+    @test :C in computed && :D in computed
+    @test issorted(computed)
+    @test :Hidden in uses("const E = Inner.Hidden")     # a name in another module
+    @test :built in uses("const Q = :(built(1))")       # code that it builds
+    @test !(:Text in uses("const S = \"Text\""))        # a string is no name
+    # The names that an expansion evaluated away, and the macro.
+    static = uses("const C = @static Int === Int64 ? 1 : 2")
+    @test :Int64 in static && Symbol("@static") in static
+    # Lowered code alone has the globals and what it quotes, not the local variables.
+    lowered = R.uses_of(R.lowered(R.Scope(Module(:Pkg)), Meta.parse("const C = let local_name = 1\n    local_name + D\nend")))
+    @test :D in lowered && !(:local_name in lowered)
 end
 
 @testitem "the shape of a type leaves out its inner constructors and field docstrings" setup=[Package, Definitions] begin
@@ -68,14 +151,9 @@ end
     @test isempty(definitions("\"doc\"\nf").definitions)
     @test isempty(definitions("@doc \"doc\" f").definitions)
     @test kinds("\"one\"\nconst C = 1") == kinds("\"two\"\nconst C = 1")
-    mktempdir() do dir
-        mkpath(joinpath(dir, "src"))
-        texts(doc) = (write(joinpath(dir, "src", "X.jl"),
-            "for T in (:A, :B)\n    @eval begin\n        \"$doc\"\n        struct \$T end\n    end\nend\n");
-            [d.text for d in R.package_sources(dir).definitions])
-        @test texts("one") == texts("two")
-        @test length(texts("one")) == 1
-    end
+    texts(doc) = [d.text for d in definitions("for T in (:A, :B)\n    @eval begin\n        \"$doc\"\n        struct \$T end\n    end\nend\n").definitions]
+    @test texts("one") == texts("two")
+    @test length(texts("one")) == 1
 end
 
 @testitem "the modules that hold a definition are kept with it" setup=[Package, Definitions] begin
@@ -173,18 +251,99 @@ end
     @test R.unparameterized(nothing) === nothing
 end
 
-@testitem "the source files are src and ext, in sorted order" setup=[Package] begin
+@testitem "the files of a precompiled package come from its cache file, with their modules" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    files = R.source_files(t)
+    # Every Julia file of `src/`, which the package includes, in the order of the includes.
+    @test first(files).path == joinpath("src", "RegressionTestSelector.jl")
+    @test Set(f.path for f in files) ==
+          Set(relpath(joinpath(dir, f), ROOT) for (dir, _, fs) in walkdir(joinpath(ROOT, "src")) for f in fs if endswith(f, ".jl"))
+    @test all(f -> f.scope.mod === RegressionTestSelector, files)
+    s = R.package_sources(t)
+    # A statement inside `module CLI` of an included file is in that module.
+    @test any(d -> d.file == joinpath("src", "cli", "CLI.jl") && d.mod == "RegressionTestSelector.CLI", s.definitions)
+    # A method of the package is no definition; a macro is one.
+    @test !any(d -> startswith(d.text, "function run_item"), s.definitions)
+    @test any(d -> startswith(d.text, "macro testitem"), s.definitions)
+end
+
+@noskip @testitem "a selection in a process that loaded the package without a cache file selects as with one" setup=[Package, Processes] begin
+    # A type in a file that the package includes is in the same module with
+    # and without a cache file: it does not seem to change.
+    source = """
+        export area, describe, Box
+        include("box.jl")
+        area(x) = 2x
+        name(x) = "x"
+        describe(x) = string(name(x), area(x))
+        """
+    tests = """
+        @testitem "area" begin
+            @test area(1) == 2
+        end
+        @testitem "describe" begin
+            @test describe(1) == "x2"
+        end
+        @testitem "box" begin
+            @test Box(1).side == 1
+        end
+        """
     mktempdir() do dir
-        for (file, code) in ("src/b.jl" => "const B = 1", "src/a.jl" => "const A = 1", "src/sub/c.jl" => "const C = 1",
+        pkg = fixture(dir, "NoCache", source, tests)
+        write(joinpath(pkg, "src", "box.jl"), "struct Box\n    side::Int\nend\n")
+        trace = joinpath(dir, "trace.tsv")
+        recorded = record!(pkg, trace)
+        @test recorded.ok
+        recorded.ok || (@info "recording failed" recorded.output; return)
+        edit!(pkg, joinpath("src", "NoCache.jl"), "name(x) = \"x\"" => "name(x) = \"y\"")
+        # Selected as `run_tests` does, but loading every package from its source.
+        report = joinpath(dir, "report.tsv")
+        load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')
+        cmd = `$(Base.julia_cmd()) --startup-file=no --compiled-modules=no --project=$pkg $(joinpath(pkg, "test", "runtests.jl"))`
+        selected = run_julia(cmd, "JULIA_LOAD_PATH" => load_path, R.ENV_MODE => R.MODE_PLAN, R.ENV_TRACE => trace,
+            R.ENV_REPORT => report)
+        @test selected.ok
+        selected.ok || (@info "selection failed" selected.output; return)
+        @test chosen(read_plan(report)) == ["describe"]
+    end
+end
+
+@testitem "without a cache file, the files are those of src and ext, in sorted order" setup=[Package] begin
+    mktempdir() do dir
+        for (file, code) in ("src/b.jl" => "const B = 1", "src/a.jl" => "const A = 1\nf(x) = 1", "src/sub/c.jl" => "const C = 1",
             "ext/E.jl" => "const E = 1", "test/t.jl" => "const T = 1", "src/notes.txt" => "const N = 1")
             mkpath(dirname(joinpath(dir, file)))
             write(joinpath(dir, file), code)
         end
-        s = R.package_sources(dir)
-        @test [d.file for d in s.definitions] == ["src/a.jl", "src/b.jl", "src/sub/c.jl", "ext/E.jl"]
+        files = R.walked_files(dir)
+        @test [f.path for f in files] == ["src/a.jl", "src/b.jl", "src/sub/c.jl", "ext/E.jl"]
+        @test all(f -> f.scope.mod === nothing, files)
+        # Their modules are not known: a method definition is one as it is written.
+        s = R.sources_of(dir, files)
+        @test [d.text for d in s.definitions if d.file == "src/a.jl"] == ["const A = 1"]
         # A file that does not parse is code that the selection does not follow.
         write(joinpath(dir, "src", "broken.jl"), "f(x = \n")
-        broken = filter(d -> d.file == "src/broken.jl", R.package_sources(dir).definitions)
+        broken = filter(d -> d.file == "src/broken.jl", R.sources_of(dir, R.walked_files(dir)).definitions)
         @test !isempty(broken) && all(d -> d.kind == R.OTHER_KIND, broken)
+    end
+end
+
+@testitem "without a cache file, a file is in the module that its literal include names" setup=[Package] begin
+    mktempdir() do dir
+        for (file, code) in ("src/P.jl" => "module P\ninclude(\"types.jl\")\n\"doc\"\nmodule Sub\ninclude(\"sub/s.jl\")\nend\nend",
+            "src/types.jl" => "struct T end\ninclude(\"more.jl\")", "src/more.jl" => "struct M end",
+            "src/sub/s.jl" => "struct U end", "src/loose.jl" => "struct L end", "ext/E.jl" => "module E\ninclude(\"e/x.jl\")\nend",
+            "ext/e/x.jl" => "struct X end")
+            mkpath(dirname(joinpath(dir, file)))
+            write(joinpath(dir, file), code)
+        end
+        # As a cache file names them: the main file holds `module P`, and the
+        # files that it includes, also from an included file, are in `P` or in
+        # the module inside it.  A file that nothing includes is at the top.
+        @test Dict(f.path => f.scope.path for f in R.walked_files(dir)) ==
+              Dict("src/P.jl" => "", "src/types.jl" => "P", "src/more.jl" => "P", "src/sub/s.jl" => "P.Sub",
+                  "src/loose.jl" => "", "ext/E.jl" => "", "ext/e/x.jl" => "E")
+        types = Dict(d.name => d.mod for d in R.sources_of(dir, R.walked_files(dir)).definitions if d.kind == R.TYPE_KIND)
+        @test types == Dict(:T => "P", :M => "P", :U => "P.Sub", :L => "", :X => "E")
     end
 end

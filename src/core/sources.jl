@@ -4,10 +4,11 @@
     Definition
 
 A definition of the package that is not a method: its kind, its file
-(relative to the package), the modules that hold it inside the file (`A.B`
-inside `module A` and `module B` in it; empty at the top of the file), its
-name (of a type; empty otherwise), its code as text, and, for a type in a
-recording, the types it named then (`Module.Name`).
+(relative to the package), the module that holds it (the `path` of its
+`Scope`), its name (of a type; empty otherwise), its code as text, for a type
+in a recording the types it named then (`Module.Name`), and, for an `other`
+definition read from the package, the names that its code uses (`uses_of`;
+empty for one read from a recording).
 """
 struct Definition
     kind::DefinitionKind
@@ -16,15 +17,40 @@ struct Definition
     name::Symbol
     text::String
     qualified::Vector{String}
+    uses::Vector{Symbol}
 end
 
-Definition(kind::DefinitionKind, file::String, mod::String, name::Symbol, text::String) =
-    Definition(kind, file, mod, name, text, String[])
+Definition(kind::DefinitionKind, file::String, mod::String, name::Symbol, text::String,
+    qualified::Vector{String}=String[]) = Definition(kind, file, mod, name, text, qualified, Symbol[])
 
 const NO_NAME = Symbol("")
 
-# The path of the module `name` declared inside the module at `mod` of a file.
-inner_module(mod::String, @nospecialize(name)) = isempty(mod) ? string(name) : string(mod, '.', name)
+"""
+    Scope
+
+Where a top-level statement is: its module, when it is known, and the name
+of that module as text.  The name is the full name of the module (`Pkg.Sub`)
+when the module is known; else the modules that hold the statement inside
+its file (`A.B` inside `module A` and `module B` in it; empty at the top of
+the file).
+"""
+struct Scope
+    mod::Union{Module,Nothing}
+    path::String
+end
+
+Scope(mod::Module) = Scope(mod, string(mod))
+
+# The scope inside `module name ... end` in `scope`: the module of that name
+# that the module of `scope` holds, when there is one.
+function inner(scope::Scope, name::Symbol)
+    mod = scope.mod
+    if mod !== nothing && isdefinedglobal(mod, name)
+        child = getglobal(mod, name)
+        child isa Module && parentmodule(child) === mod && return Scope(child)
+    end
+    return Scope(nothing, isempty(scope.path) ? String(name) : string(scope.path, '.', name))
+end
 
 """
     Sources
@@ -43,7 +69,10 @@ end
 
 Sources(shadowed::Set{Symbol}=Set{Symbol}()) = Sources(Definition[], Set{Symbol}(), shadowed)
 
-# Macros that leave a method definition a method definition.
+# Macros that leave a method definition a method definition, as it is written:
+# for the inner constructors in the body of a type (`shape`), and for a
+# top-level statement that cannot be lowered.  Else a top-level statement is a
+# method definition when its lowered code says so (`defines_only_methods`).
 const TRANSPARENT_MACROS = (Symbol("@inline"), Symbol("@noinline"), Symbol("@propagate_inbounds"),
     Symbol("@constprop"), Symbol("@assume_effects"), Symbol("@nospecializeinfer"), Symbol("@generated"))
 
@@ -151,7 +180,7 @@ is_bare_doc(@nospecialize(ex)) =
     is_macro_call(ex, (DOC_MACRO,)) && length(ex.args) == 4 && (ex.args[4] isa Symbol || Meta.isexpr(ex.args[4], :.))
 
 # `f(x) = ...`, `function f(x) ... end`, with `where` and a return type,
-# under macros that keep it a method definition.
+# under macros that keep it a method definition: as it is written.
 function is_method_definition(@nospecialize(ex))
     is_macro_call(ex, TRANSPARENT_MACROS) && return is_method_definition(ex.args[end])
     (Meta.isexpr(ex, :function) || Meta.isexpr(ex, :(=), 2)) || return false
@@ -320,94 +349,498 @@ function without_macro_lines!(@nospecialize(ex))
     return ex
 end
 
-function definition_of(file::String, mod::String, @nospecialize(def))
+# A type definition, an import or an export, of the kind its form says.
+function definition_of(file::String, scope::Scope, @nospecialize(def))
     type = type_definition(def)
-    type === nothing || return Definition(TYPE_KIND, file, mod, type_name(type), expr_text(without_docs(shape(def))))
-    kind = is_import(def) ? IMPORT_KIND : is_export(def) ? EXPORT_KIND : OTHER_KIND
-    return Definition(kind, file, mod, NO_NAME, expr_text(without_docs(def)))
+    type === nothing || return Definition(TYPE_KIND, file, scope.path, type_name(type), expr_text(without_docs(shape(def))))
+    return Definition(is_import(def) ? IMPORT_KIND : EXPORT_KIND, file, scope.path, NO_NAME, expr_text(without_docs(def)))
 end
+
+is_module_definition(@nospecialize(ex)) = Meta.isexpr(ex, :module, 3) && ex.args[2] isa Symbol
+
+# An `other` definition in `scope`, whose code is `text` and uses `uses`.
+other_definition(file::String, scope::Scope, text::String, uses::Vector{Symbol}) =
+    Definition(OTHER_KIND, file, scope.path, NO_NAME, text, String[], uses)
+
+# The names that code which is not lowered may use: all of its symbols.
+all_symbols(@nospecialize(ex)) = sort!(collect(symbols!(Set{Symbol}(), ex)))
 
 # The prefix of the `other` definition of a condition of an import.
 const CONDITION_PREFIX = "if "
 
-# Collects the definitions of `ex`, which is inside the modules `mod` of `file`.
-function collect!(s::Sources, file::String, mod::String, @nospecialize(ex))
+"""
+    collect!(s, file, scope, ex) -> Sources
+
+Collect the definitions of `ex`, which is in `scope` of `file`, and the names
+that they use.  A statement whose lowered code only defines methods
+(`defines_only_methods`) is no definition: its methods are followed by their
+code (`method_digest`), and the names of the code that it quotes are kept.
+A statement that is not lowered (`lowered`: its module is not known, or it
+calls a macro that is not one of `Base` or `Core`) is a method definition
+when it is written as one (`is_method_definition`).  A recording and a
+selection that classify a statement differently see an `other` definition
+change, and every test item runs.
+"""
+function collect!(s::Sources, file::String, scope::Scope, @nospecialize(ex))
     if Meta.isexpr(ex, (:toplevel, :block))
         for a in ex.args
-            a isa LineNumberNode || collect!(s, file, mod, a)
+            a isa LineNumberNode || collect!(s, file, scope, a)
         end
-    elseif Meta.isexpr(ex, :module)
-        # The header (`module`/`baremodule` and the name), then the body.
-        name = ex.args[2]
-        push!(s.definitions, Definition(OTHER_KIND, file, mod, NO_NAME, string(ex.args[1] ? "module " : "baremodule ", name)))
-        collect!(s, file, inner_module(mod, name), ex.args[3])
+    elseif is_module_definition(ex) || (!(DOC_MACRO in s.shadowed) && is_module_definition(without_doc(ex)))
+        # The header (`module`/`baremodule` and the name), then the body; a
+        # docstring of the module is left out.
+        def = without_doc(ex)::Expr
+        name = def.args[2]::Symbol
+        push!(s.definitions, other_definition(file, scope, string(def.args[1] ? "module " : "baremodule ", name), Symbol[]))
+        collect!(s, file, inner(scope, name), def.args[3])
     elseif calls_macro(ex, s.shadowed)
         # A macro of the package with the name of one that the classification
         # knows: what it does is the package's.
-        push!(s.definitions, Definition(OTHER_KIND, file, mod, NO_NAME, expr_text(ex)))
-        symbols!(s.names, ex)
+        uses = all_symbols(ex)
+        push!(s.definitions, other_definition(file, scope, expr_text(ex), uses))
+        union!(s.names, uses)
     elseif !(ex isa LineNumberNode || is_bare_doc(ex))
-        def = without_doc(ex)
-        if is_method_definition(def)
+        collect_statement!(s, file, scope, without_doc(ex))
+    end
+    return s
+end
+
+function collect_statement!(s::Sources, file::String, scope::Scope, @nospecialize(def))
+    if is_import(def)
+        push!(s.definitions, definition_of(file, scope, def))
+        # What an import makes a name mean shows where the name is used;
+        # the conditions of its `if` blocks run.
+        for c in import_conditions(def)
+            uses = all_symbols(c)
+            push!(s.definitions, other_definition(file, scope, CONDITION_PREFIX * expr_text(c), uses))
+            union!(s.names, uses)
+        end
+    elseif type_definition(def) !== nothing || is_export(def)
+        push!(s.definitions, definition_of(file, scope, def))
+        symbols!(s.names, without_docs(def))
+    else
+        code = lowered(scope, def)
+        if code === nothing ? is_method_definition(def) : defines_only_methods(code, scope.mod::Module)
             quoted_symbols!(s.names, def)
+            return s
+        end
+        # The names that it is written with, which include the macros that it
+        # calls and the names that the expansion of one may have evaluated
+        # away (`@static`), and those of its lowered code.
+        uses = all_symbols(without_docs(def))
+        code === nothing || (uses = sort!(union(uses, uses_of(code))))
+        push!(s.definitions, other_definition(file, scope, expr_text(without_docs(def)), uses))
+        union!(s.names, uses)
+    end
+    return s
+end
+
+# ----------------------------------------------------------------- lowered code
+
+"""
+    lowered(scope, ex) -> Union{Core.CodeInfo,Nothing}
+
+The code of the top-level statement `ex` as lowering makes it in the module
+of `scope` (`Meta.lower`: macros expanded, names resolved), or nothing: when
+the module is not known, when `ex` calls a macro that may not be expanded
+(`expands_only_known_macros`), when lowering fails, and for a statement that
+lowering leaves to the top level.
+"""
+function lowered(scope::Scope, @nospecialize(ex))
+    mod = scope.mod
+    (mod === nothing || !expands_only_known_macros(mod, ex)) && return nothing
+    code = try
+        Meta.lower(mod, ex)
+    catch
+        return nothing
+    end
+    return Meta.isexpr(code, :thunk, 1) && code.args[1] isa Core.CodeInfo ? code.args[1]::Core.CodeInfo : nothing
+end
+
+# The modules whose macros a statement is lowered with.  Lowering expands
+# the macros of a statement in the loaded package, in the test process before
+# the test items run: a macro of the package or of another package may change
+# what the tests see (count its expansions, define a global, register a name),
+# and what it does while it expands is not in the code that it returns.  The
+# macros of `Base` and `Core` do neither.
+const EXPANDED_MACRO_MODULES = (Base, Core)
+
+"""
+    expands_only_known_macros(mod, ex) -> Bool
+
+Whether every macro that `ex` calls, as `mod` names it, is one of the
+modules `EXPANDED_MACRO_MODULES`.  The macros in quoted code count too,
+although lowering does not expand them, so that no macro is missed.
+"""
+function expands_only_known_macros(mod::Module, @nospecialize(ex))
+    ex isa Expr || return true
+    if ex.head === :macrocall
+        f = resolved(mod, ex.args[1])
+        (f isa Function && Base.moduleroot(parentmodule(f)) in EXPANDED_MACRO_MODULES) || return false
+    end
+    return all(a -> expands_only_known_macros(mod, a), ex.args)
+end
+
+# What a statement of lowered top-level code does (`defines_only_methods`).
+@enum StatementRole DEFINES_METHOD BUILDS_METHOD DOES_OTHER
+
+# The functions that lowering calls to build the signature of a method: types,
+# type variables, the tuples of them, the type of a keyword sorter.
+const SIGNATURE_FUNCTIONS = (Core.svec, Core.apply_type, Core.TypeVar, Core.UnionAll, Core.typeof, Core.TypeEqOf,
+    Core.kwftype, Core.ifelse)
+
+# The functions with which lowering defines the type of a closure, which it
+# names with a `#` (`made_up`): flisp in a thunk of its own, JuliaLowering in
+# one call.
+const CLOSURE_TYPE_FUNCTIONS = (Core._structtype, Core._setsuper!, Core._typebody!, Core.declare_const)
+const CLOSURE_TYPE_CALL = Base.JuliaLowering.eval_closure_type
+
+"""
+    defines_only_methods(code, mod) -> Bool
+
+Whether the lowered top-level `code` of `mod` defines methods and does
+nothing else: it calls `Core.define_method`, the functions that build the
+signatures (`SIGNATURE_FUNCTIONS`, `getproperty` of a module), and those that
+declare a function (`Core.declare_global` of one) or define the type of a
+closure.  A macro runs while the package loads, on code that is not a
+method: a statement that defines one does more.
+"""
+function defines_only_methods(code::Core.CodeInfo, mod::Module)
+    defines = false
+    for stmt in code.code
+        role = statement_role(code, mod, stmt, false)
+        role == DOES_OTHER && return false
+        defines |= role == DEFINES_METHOD
+    end
+    return defines
+end
+
+# `closure_type`: in the thunk of its own that defines the type of a closure.
+function statement_role(code::Core.CodeInfo, mod::Module, @nospecialize(stmt), closure_type::Bool)
+    if Meta.isexpr(stmt, :call)
+        return call_role(code, mod, stmt, closure_type)
+    elseif Meta.isexpr(stmt, :latestworld)
+        return BUILDS_METHOD
+    elseif Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Core.SlotNumber
+        return statement_role(code, mod, stmt.args[2], closure_type)
+    elseif Meta.isexpr(stmt, :thunk, 1) && stmt.args[1] isa Core.CodeInfo && !closure_type
+        inner = stmt.args[1]::Core.CodeInfo
+        return all(s -> statement_role(inner, mod, s, true) == BUILDS_METHOD, inner.code) ? BUILDS_METHOD : DOES_OTHER
+    elseif stmt isa Union{Core.ReturnNode,GlobalRef,QuoteNode,Core.SSAValue,Core.SlotNumber,Nothing,Number,String}
+        return BUILDS_METHOD
+    end
+    return DOES_OTHER
+end
+
+function call_role(code::Core.CodeInfo, mod::Module, ex::Expr, closure_type::Bool)
+    callee = value_of(code, ex.args[1])
+    callee === nothing && return DOES_OTHER
+    f = something(callee)
+    if f === Core.define_method
+        return closure_type || may_define_macro(code, ex) ? DOES_OTHER : DEFINES_METHOD
+    elseif any(g -> g === f, SIGNATURE_FUNCTIONS)
+        return BUILDS_METHOD
+    elseif f === getproperty
+        return length(ex.args) == 3 && known_value(code, ex.args[2]) isa Module ? BUILDS_METHOD : DOES_OTHER
+    elseif f === Core.declare_global
+        return !closure_type && declares_function(code, mod, ex) ? BUILDS_METHOD : DOES_OTHER
+    elseif f === CLOSURE_TYPE_CALL || (closure_type && any(g -> g === f, CLOSURE_TYPE_FUNCTIONS))
+        return defines_closure_type(code, mod, f, ex) ? BUILDS_METHOD : DOES_OTHER
+    end
+    return DOES_OTHER
+end
+
+# Whether `Core.define_method(mod, f, ...)` may define a method of a macro: `f`
+# is named like one (`@m`), or its name is not known.  It is named by a
+# symbol, a global or a global of a module; a closure has none (`false`,
+# `nothing`).  Names are compared and not values: lowering numbers the names
+# it makes up again (`#f#9`), which the loaded package may not have.
+function may_define_macro(code::Core.CodeInfo, ex::Expr)
+    length(ex.args) >= 3 || return true
+    f = ex.args[3]
+    (f === false || f === nothing) && return false
+    name = defined_name(code, f)
+    return name === nothing || startswith(String(name), '@')
+end
+
+function defined_name(code::Core.CodeInfo, @nospecialize(x))
+    x isa Symbol && return x
+    x isa GlobalRef && return x.name
+    x isa QuoteNode && return x.value isa Symbol ? x.value : nothing
+    x isa Core.SSAValue || return nothing
+    stmt = code.code[x.id]
+    (stmt isa GlobalRef || stmt isa QuoteNode) && return defined_name(code, stmt)
+    Meta.isexpr(stmt, :call, 3) && known_value(code, stmt.args[1]) === getproperty &&
+        return defined_name(code, stmt.args[3])
+    return nothing
+end
+
+# Whether `Core.declare_global(mod, name, ...)` declares a function: one that
+# `mod` binds now, or one whose name lowering made up (a generator).
+function declares_function(code::Core.CodeInfo, mod::Module, ex::Expr)
+    length(ex.args) >= 3 || return false
+    known_value(code, ex.args[2]) === mod || return false
+    name = known_value(code, ex.args[3])
+    name isa Symbol || return false
+    return made_up(name) || (isdefinedglobal(mod, name) && getglobal(mod, name) isa Function)
+end
+
+# Whether a call that defines the type of a closure defines one in `mod` whose
+# name lowering made up.  The calls that set its supertype and its fields act
+# on the type that the same thunk made.
+function defines_closure_type(code::Core.CodeInfo, mod::Module, @nospecialize(f), ex::Expr)
+    (f === Core._setsuper! || f === Core._typebody!) && return true
+    length(ex.args) >= 3 || return false
+    known_value(code, ex.args[2]) === mod || return false
+    name = known_value(code, ex.args[3])
+    return name isa Symbol && made_up(name)
+end
+
+"""
+    value_of(code, x) -> Union{Some,Nothing}
+
+The value of `x`, an argument in lowered `code`, when it is known without
+running the code: a constant, a global, or a global of a module that is the
+value of another (`Base.show`).
+"""
+function value_of(code::Core.CodeInfo, @nospecialize(x))
+    if x isa GlobalRef
+        return isdefinedglobal(x.mod, x.name) ? Some{Any}(getglobal(x.mod, x.name)) : nothing
+    elseif x isa QuoteNode
+        return Some{Any}(x.value)
+    elseif x isa Core.SSAValue
+        stmt = code.code[x.id]
+        (stmt isa GlobalRef || stmt isa QuoteNode) && return value_of(code, stmt)
+        Meta.isexpr(stmt, :call, 3) || return nothing
+        known_value(code, stmt.args[1]) === getproperty || return nothing
+        owner = known_value(code, stmt.args[2])
+        name = known_value(code, stmt.args[3])
+        return owner isa Module && name isa Symbol && isdefinedglobal(owner, name) ? Some{Any}(getglobal(owner, name)) :
+               nothing
+    elseif x isa Expr || x isa Core.SlotNumber || x isa Core.Argument
+        return nothing
+    end
+    return Some{Any}(x)
+end
+
+# The value of `x` (`value_of`), or nothing when it is not known.
+function known_value(code::Core.CodeInfo, @nospecialize(x))
+    value = value_of(code, x)
+    return value === nothing ? nothing : something(value)
+end
+
+"""
+    uses_of(code) -> Vector{Symbol}
+
+The names that lowered `code` uses, sorted: the globals that it reads or
+defines, and the symbols that it quotes (`M.x` reads `:x` of `M`; the code
+that it builds), also in the methods and closures that it defines.  Its
+local variables are not among them.
+"""
+uses_of(code::Core.CodeInfo) = sort!(collect(uses!(Set{Symbol}(), code)))
+
+function uses!(out::Set{Symbol}, @nospecialize(x))
+    if x isa GlobalRef
+        push!(out, x.name)
+    elseif x isa Symbol
+        push!(out, x)
+    elseif x isa QuoteNode
+        uses!(out, x.value)
+    elseif x isa Expr
+        foreach(a -> uses!(out, a), x.args)
+    elseif x isa Core.CodeInfo
+        foreach(a -> uses!(out, a), x.code)
+    elseif x isa Tuple || x isa Core.SimpleVector
+        foreach(a -> uses!(out, a), x)
+    end
+    return out
+end
+
+# ------------------------------------------------------------------------ files
+
+"""
+    SourceFile
+
+A Julia file of the package: its path relative to the package, and where the
+code at its top is (`Scope`).
+"""
+struct SourceFile
+    path::String
+    scope::Scope
+end
+
+"""
+    source_files(t) -> Vector{SourceFile}
+
+The Julia files of the package under test and of its loaded extensions, in
+the order they were included when they were precompiled, each with the
+module that included it: read from the header of the cache file, as Revise
+reads it.  Then the other Julia files under `src/` and `ext/`, which the
+package may include while it runs (in a function or `__init__`, with
+Requires.jl, or in an extension that a test item loads), in modules that are
+not known: the CI job leaves every one of them to the test process
+(`followed_file`).  Without a cache file for one of the top modules, every
+Julia file under `src/` and `ext/` (`walked_files`).
+"""
+function source_files(t::Target)
+    files = SourceFile[]
+    for top in top_modules(t)
+        included = included_files(t, top)
+        included === nothing && return walked_files(t.dir)
+        append!(files, included)
+    end
+    listed = Set(f.path for f in files)
+    append!(files, filter(f -> !(f.path in listed), walked_files(t.dir)))
+    return files
+end
+
+# The top modules of the package: its own, then its extensions by name.
+function top_modules(t::Target)
+    extensions = sort!(Module[m for m in own_modules(t) if Base.moduleroot(m) === m && m !== t.root]; by=string)
+    return Module[t.root; extensions]
+end
+
+"""
+    included_files(t, top) -> Union{Vector{SourceFile},Nothing}
+
+The files that `include` read when the top module `top` of the package was
+precompiled, in order, or nothing when it was not loaded from a cache file.
+The header of the cache file says which module included each file, as its
+path below `top`; the file that defines `top` has no module of the package
+(its code is read in `top`, whose name it binds: only `module` is there).
+"""
+function included_files(t::Target, top::Module)
+    origin = get(Base.pkgorigins, Base.PkgId(top), nothing)
+    (origin === nothing || origin.cachepath === nothing) && return nothing
+    _, (_, sources, _) = try
+        Base.parse_cache_header(origin.cachepath)
+    catch
+        return nothing
+    end
+    files = SourceFile[]
+    for inc in sources
+        scope = isempty(inc.id.name) ? Scope(top) : foldl(inner, Symbol.(inc.modpath); init=Scope(top))
+        path = ispath(inc.filename) ? realpath(inc.filename) : inc.filename
+        push!(files, SourceFile(relpath(path, t.dir), scope))
+    end
+    return files
+end
+
+"""
+    walked_files(dir) -> Vector{SourceFile}
+
+Every Julia file under `src/` and `ext/` of the package at `dir`, in sorted
+order, in modules that are not known: their statements are classified as
+they are written (`collect!`).  Each is named by the module that includes
+it, as far as the literal `include`s say (`included_modules`).  For a
+package loaded without a cache file (`--compiled-modules=no`), and for the
+files that no cache file lists.
+"""
+function walked_files(dir::AbstractString)
+    paths = String[]
+    for sub in PACKAGE_DIRECTORIES
+        root = joinpath(dir, sub)
+        isdir(root) || continue
+        found = String[]
+        for (path, _, names) in walkdir(root), name in names
+            endswith(name, JULIA_EXTENSION) && push!(found, relpath(joinpath(path, name), dir))
+        end
+        append!(paths, sort!(found))
+    end
+    modules = included_modules(dir, paths)
+    return SourceFile[SourceFile(p, Scope(nothing, get(modules, p, ""))) for p in paths]
+end
+
+# The literal `include`s in `ex`, which is inside the modules `mod` of a file
+# (`A.B`; empty at its top), as the path that each names (relative to the
+# directory of the file) and the modules that hold it.
+function literal_includes!(out::Vector{Pair{String,String}}, @nospecialize(ex), mod::String)
+    if Meta.isexpr(ex, (:toplevel, :block))
+        foreach(a -> literal_includes!(out, a, mod), ex.args)
+    elseif is_module_definition(without_doc(ex))
+        def = without_doc(ex)::Expr
+        literal_includes!(out, def.args[3], inner(Scope(nothing, mod), def.args[2]::Symbol).path)
+    elseif is_literal_include(ex)
+        push!(out, ex.args[2]::String => mod)
+    end
+    return out
+end
+
+"""
+    included_modules(dir, paths) -> Dict{String,String}
+
+The modules that include the files `paths` of the package at `dir` (relative
+to it), as far as their literal `include`s say, by the path of each file
+that another one includes.  A file that no other one includes is at the top
+(""), and the file that `include("b.jl")` inside `module A` of a file in `M`
+includes is in `M.A`.  These are the names that a cache file gives the modules
+(`Scope`): the main file `src/P.jl` holds `module P`, and a file that it
+includes there is in `P`.
+"""
+function included_modules(dir::AbstractString, paths::Vector{String})
+    listed = Set(paths)
+    includes = Dict{String,Vector{Pair{String,String}}}()
+    for rel in paths
+        code = parsed_file(dir, rel)
+        code isa ParseFailure && continue
+        includes[rel] = [normpath(joinpath(dirname(rel), file)) => mod
+                         for (file, mod) in literal_includes!(Pair{String,String}[], code, "")]
+    end
+    included = Set(file for found in values(includes) for (file, _) in found)
+    modules = Dict{String,String}(rel => "" for rel in paths if !(rel in included))
+    queue = [rel for rel in paths if haskey(modules, rel)]
+    k = 0
+    while k < length(queue)
+        k += 1
+        rel = queue[k]
+        for (file, mod) in get(includes, rel, Pair{String,String}[])
+            (file in listed && !haskey(modules, file)) || continue
+            outer = modules[rel]
+            modules[file] = isempty(outer) ? mod : isempty(mod) ? outer : string(outer, '.', mod)
+            push!(queue, file)
+        end
+    end
+    return modules
+end
+
+"""
+    package_sources(t) -> Sources
+
+The definitions that are not methods in the Julia files of the package under
+test (`source_files`), and the names their code uses.
+"""
+package_sources(t::Target) = sources_of(t.dir, source_files(t))
+
+"""
+    sources_of(dir, files) -> Sources
+
+The definitions that are not methods in `files` of the package at `dir`, in
+the order of the files and of each file, and the names their code uses.  A
+file that does not parse is one `other` definition that says so.
+"""
+function sources_of(dir::AbstractString, files::Vector{SourceFile})
+    parsed = Any[parsed_file(dir, f.path) for f in files]
+    shadowed = Set{Symbol}()
+    for code in parsed
+        code isa ParseFailure || union!(shadowed, own_macros(code))
+    end
+    s = Sources(intersect!(shadowed, KNOWN_MACROS))
+    for (f, code) in zip(files, parsed)
+        if code isa ParseFailure
+            push!(s.definitions, other_definition(f.path, f.scope, string("does not parse: ", code.message), Symbol[]))
         else
-            d = definition_of(file, mod, def)
-            push!(s.definitions, d)
-            if d.kind == IMPORT_KIND
-                # What an import makes a name mean shows where the name is used;
-                # the conditions of its `if` blocks run.
-                for c in import_conditions(def)
-                    push!(s.definitions, Definition(OTHER_KIND, file, mod, NO_NAME, CONDITION_PREFIX * expr_text(c)))
-                    symbols!(s.names, c)
-                end
-            else
-                symbols!(s.names, without_docs(def))
-            end
+            collect!(s, f.path, f.scope, code)
         end
     end
     return s
 end
 
-"""
-    package_sources(dir) -> Sources
-
-The definitions that are not methods in the Julia files under `src/` and
-`ext/` of the package at `dir`, files in sorted order and definitions in
-the order of each file, and the names their code uses.  A file that does
-not parse is one `other` definition that says so.
-"""
-function package_sources(dir::AbstractString)
-    parsed = Pair{String,Any}[]
-    for sub in PACKAGE_DIRECTORIES
-        root = joinpath(dir, sub)
-        isdir(root) || continue
-        files = String[]
-        for (path, _, names) in walkdir(root), name in names
-            endswith(name, ".jl") && push!(files, joinpath(path, name))
-        end
-        for file in sort!(files)
-            rel = relpath(file, dir)
-            code = try
-                Meta.parseall(read(file, String); filename=rel)
-            catch err
-                ParseFailure(sprint(showerror, err))
-            end
-            push!(parsed, rel => code)
-        end
+function parsed_file(dir::AbstractString, rel::String)
+    try
+        return Meta.parseall(read(joinpath(dir, rel), String); filename=rel)
+    catch err
+        return ParseFailure(sprint(showerror, err))
     end
-    shadowed = Set{Symbol}()
-    for (_, code) in parsed
-        code isa ParseFailure || union!(shadowed, own_macros(code))
-    end
-    s = Sources(intersect!(shadowed, KNOWN_MACROS))
-    for (rel, code) in parsed
-        if code isa ParseFailure
-            push!(s.definitions, Definition(OTHER_KIND, rel, "", NO_NAME, string("does not parse: ", code.message)))
-        else
-            collect!(s, rel, "", code)
-        end
-    end
-    return s
 end
 
 # A file that `Meta.parseall` could not read.

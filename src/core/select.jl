@@ -164,7 +164,7 @@ Which of `items` a run of the package as it is loaded now has to run, given
 the recording `trace`.
 """
 function select(trace::Trace, t::Target, items::Vector{Item})
-    now = with_type_names(t, package_sources(t.dir).definitions)
+    now = with_type_names(t, package_sources(t).definitions)
     reason = run_all_reason(trace, t, now)
     reason === nothing || return select_all(items, reason)
     types = type_changes(trace, t, now)
