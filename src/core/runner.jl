@@ -1,0 +1,109 @@
+const NO_HOOK = () -> nothing
+
+# Runs `items` in one outer test set, which reports and throws at its end
+# when one of them failed; `before` and `after` run around every test item.
+# The outcomes are filled in as the items run, also when the set throws.
+function run_items!(outcomes::Vector{Outcome}, items::Vector{Item}, package::Module; before=NO_HOOK, after=NO_HOOK)
+    @testset "$(nameof(package))" begin
+        for item in items
+            before()
+            outcome = run_item(item, package)
+            after()
+            push!(outcomes, outcome)
+        end
+    end
+    return outcomes
+end
+
+# The files that name a package, in the order that Julia reads them.
+const PROJECT_FILES = ("JuliaProject.toml", "Project.toml")
+
+"""
+    package_under_test(items) -> Module
+
+The package whose tests declared `items`: the nearest directory, from the
+one of the file of the first of them (or the current directory, when that
+file is not known) up, whose project file names a package.  It is loaded
+when it is not yet.
+"""
+function package_under_test(items::Vector{Item})
+    file = first(items).file
+    start = isabspath(file) ? dirname(file) : pwd()
+    dir = start
+    while true
+        for name in PROJECT_FILES
+            project = joinpath(dir, name)
+            isfile(project) || continue
+            p = Base.parsed_toml(project)
+            pkg, uuid = get(p, "name", nothing), get(p, "uuid", nothing)
+            (pkg isa String && uuid isa String) && return Base.require(Base.PkgId(Base.UUID(uuid), pkg))
+        end
+        parent = dirname(dir)
+        parent == dir && error("no package in $start or above it: the test items test a package")
+        dir = parent
+    end
+end
+
+"""
+    run_declared() -> Bool
+
+Run the test items that the test files declared (`@testitem`), in order,
+each in a module of its own that uses `Test` and the package under test
+(`package_under_test`).  Whether no test item that ran failed.
+
+The test files do not call it: it runs when the process that declared the
+test items exits (`run_at_exit`).  An interactive session, which does not run
+them when it exits, calls it.
+"""
+function run_declared()
+    items = copy(declared_items())
+    isempty(items) && return true
+    package = package_under_test(items)
+    outcomes = Outcome[]
+    try
+        run_items!(outcomes, items, package)
+    catch err
+        # The outer test set throws at its end when a test item failed, which it reported.
+        err isa Test.TestSetException || rethrow()
+        return false
+    end
+    return true
+end
+
+# Whether the test items run when the process exits.
+const RUN_AT_EXIT = Ref(false)
+
+"""
+    schedule_run!()
+
+Make the declared test items run when the process exits (`run_at_exit`),
+once.  Not in an interactive session: it may declare test items, by
+`include`ing the test files, long before it exits.
+"""
+function schedule_run!()
+    (RUN_AT_EXIT[] || isinteractive()) && return nothing
+    RUN_AT_EXIT[] = true
+    atexit(run_at_exit)
+    return nothing
+end
+
+"""
+    run_at_exit(code)
+
+What the process that declared test items does when it exits: when the test
+files were read without an error (`code`, the exit code, is 0), it runs the
+test items (`run_declared`), and exits with 1 when one of them failed or
+they could not run.  Hooks of `atexit` run last registered first: one that a
+package registers after the first test item is declared runs before them.
+"""
+function run_at_exit(code::Integer)
+    code == 0 || return nothing
+    passed = try
+        run_declared()
+    catch err
+        @error "RegressionTestSelector: the test items could not run" exception = (err, catch_backtrace())
+        false
+    end
+    passed || exit(1)
+    return nothing
+end

@@ -3,5 +3,9 @@ uuid = "968770ce-4f49-438f-9c1a-bedf8c449e48"
 authors = ["abap34 <abap0002@gmail.com>"]
 version = "0.1.0-DEV"
 
+[deps]
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
 [compat]
-julia = "1.12.2 - 1.13"
+julia = "1.15"
