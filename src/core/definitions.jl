@@ -1,0 +1,248 @@
+# ------------------------------------------------------------------- bindings
+
+"""
+    changed_binding(trace, t) -> Union{Nothing,String}
+
+The first recorded binding that means another module now, described, or
+nothing.
+"""
+function changed_binding(trace::Trace, t::Target)
+    modules = Dict(string(m) => m for m in own_modules(t))
+    for b in trace.bindings
+        mod = get(modules, b.mod, nothing)
+        now = mod === nothing ? UNDEFINED_BINDING : binding_owner(GlobalRef(mod, b.name))
+        now == b.owner || return "$(b.mod).$(b.name) meant $(b.owner)'s and means $now's now"
+    end
+    return nothing
+end
+
+# --------------------------------------------------------------------- texts
+
+const IDENTIFIER_CHAR = "\\p{L}\\p{N}_!"
+
+# A pattern that matches any of `names` where it is a whole name, not a part
+# of a longer one: a qualified name not after a `.` (it is not in another
+# module), a plain name also after one (it may be qualified in the text).
+function names_pattern(names, qualified::Bool)
+    before = qualified ? "[$(IDENTIFIER_CHAR).]" : "[$(IDENTIFIER_CHAR)]"
+    alternatives = join(("\\Q" * n * "\\E" for n in names), '|')
+    return Regex("(?<!$before)(?:$alternatives)(?![$(IDENTIFIER_CHAR)])")
+end
+
+last_part(name::AbstractString) = name[(something(findlast('.', name), 0) + 1):end]
+
+# ------------------------------------------------------------------ the types
+
+# Every type that a module of the package defines, by the name it binds.
+function own_types(t::Target)
+    out = DataType[]
+    for mod in own_modules(t), name in Base.names(mod; all=true)
+        (isdefinedglobal(mod, name) && isconst(mod, name)) || continue
+        T = Base.unwrap_unionall(getglobal(mod, name))
+        T isa DataType && T.name.module === mod && T.name.name === name && push!(out, T)
+    end
+    return out
+end
+
+"""
+    with_type_names(t, definitions) -> Vector{Definition}
+
+`definitions` with the types that each type definition names here, as
+`Module.Name`: the types of the package with that name, in a module whose
+name ends with the modules that hold the definition inside its file.  A file
+that another one includes does not say its module: `T` at the top of it is
+every type named `T`.
+"""
+function with_type_names(t::Target, definitions::Vector{Definition})
+    by_name = Dict{Symbol,Vector{String}}()
+    foreach(T -> push!(get!(Vector{String}, by_name, T.name.name), qualified_name(T)), own_types(t))
+    named(d::Definition) = filter(q -> is_named(q, d), get(by_name, d.name, String[]))
+    return Definition[d.kind == TYPE_KIND ? Definition(d.kind, d.file, d.mod, d.name, d.text, named(d)) : d
+                      for d in definitions]
+end
+
+# Whether the type `qualified` (`Module.Name`) can be the one that `d` defines.
+function is_named(qualified::String, d::Definition)
+    suffix = isempty(d.mod) ? String(d.name) : string(d.mod, '.', d.name)
+    return qualified == suffix || endswith(qualified, "." * suffix)
+end
+
+# What `ex` (`Name` or `Module.Name`) means in `mod`, or nothing.
+function resolved(mod::Module, @nospecialize(ex))
+    if ex isa Symbol
+        return isdefinedglobal(mod, ex) ? getglobal(mod, ex) : nothing
+    elseif Meta.isexpr(ex, :., 2) && ex.args[2] isa QuoteNode
+        owner = resolved(mod, ex.args[1])
+        name = ex.args[2].value
+        return owner isa Module && name isa Symbol && isdefinedglobal(owner, name) ? getglobal(owner, name) : nothing
+    end
+    return nothing
+end
+
+# The type definition in the text of a definition, or nothing.
+parsed_type(text::String) = type_definition(Meta.parse(text))
+
+# The names, in the modules of the package, of the type that `ex` names.
+function type_names_of(t::Target, @nospecialize(ex))
+    out = String[]
+    ex === nothing && return out
+    for mod in own_modules(t)
+        T = Base.unwrap_unionall(resolved(mod, ex))
+        T isa DataType && T !== Any && push!(out, qualified_name(T))
+    end
+    return out
+end
+
+supertype_of(text::String) = (def = parsed_type(text); def === nothing ? nothing : declared_supertype(def))
+
+# The supertypes that a type leaves and joins when its definition `before`
+# becomes `after`, by their names without parameters: their subtypes differ
+# now.  `Parent{Int64}` and `Parent{Float64}` are different supertypes.
+function moved_supertypes(t::Target, before::String, after::String)
+    old, new = supertype_of(before), supertype_of(after)
+    old == new && return String[]
+    return union(type_names_of(t, unparameterized(old)), type_names_of(t, unparameterized(new)))
+end
+
+"""
+    TypeChanges
+
+What the changed type definitions of the package can reach, as `Module.name`
+names: the changed types; their subtypes; the types whose fields hold them;
+the bindings whose value is one of them, or holds one; the constants that
+top-level code computes from one of these names, and from those constants in
+turn; the supertypes that a changed type leaves or joins (with their
+parameters: `Parent{Int64}` to `Parent{Float64}` moves), and that an added
+type joins.  `reason` is set when a
+change cannot be followed that way, and every test item runs.
+"""
+struct TypeChanges
+    changed::Vector{String}
+    names::Set{String}
+    reason::Union{Nothing,String}
+end
+
+TypeChanges() = TypeChanges(String[], Set{String}(), nothing)
+
+Base.isempty(c::TypeChanges) = isempty(c.changed)
+
+type_key(d::Definition) = (d.file, d.mod, d.name)
+
+"""
+    type_changes(trace, t, now) -> TypeChanges
+
+What the type definitions `now` (with their names here) change from the
+recording.
+"""
+function type_changes(trace::Trace, t::Target, now::Vector{Definition})
+    before = Dict(type_key(d) => d for d in trace.definitions if d.kind == TYPE_KIND)
+    after = Dict(type_key(d) => d for d in now if d.kind == TYPE_KIND)
+    changed = String[]
+    types = Set{String}()        # the changed types
+    supertypes = Set{String}()   # the types whose subtypes changed
+    for (key, d) in before
+        a = get(after, key, nothing)
+        a !== nothing && a.text == d.text && continue
+        push!(changed, string(d.file, ": ", d.name))
+        known = a === nothing ? d.qualified : union(d.qualified, a.qualified)
+        isempty(known) && return TypeChanges(changed, types, "a changed type that names no type here: $(last(changed))")
+        union!(types, known)
+        a === nothing || union!(supertypes, moved_supertypes(t, d.text, a.text))
+    end
+    for (key, a) in after
+        haskey(before, key) && continue
+        push!(changed, string(a.file, ": ", a.name, " (added)"))
+        union!(supertypes, type_names_of(t, unparameterized(supertype_of(a.text))))
+    end
+    isempty(changed) && return TypeChanges()
+    sort!(changed)
+    names = union(reached_names(t, types), supertypes)
+    reason = computed_constants!(names, t, now)
+    return TypeChanges(changed, names, reason)
+end
+
+subtype_of_any(T::DataType, names::Base.IdSet{Core.TypeName})::Bool = any(S -> T.name.wrapper <: S.wrapper, names)
+
+# Whether the fields of the concrete struct `T` can hold one of the types named `names`.
+function holds_any(T::DataType, names::Base.IdSet{Core.TypeName})
+    (isstructtype(T) && !isabstracttype(T)) || return false
+    for F in fieldtypes(T)
+        mentions(F, names) && return true
+    end
+    return false
+end
+
+# The changed `types`, the types they reach (subtypes, types whose fields
+# hold them) and the bindings whose value is one of them or holds one.
+function reached_names(t::Target, types::Set{String})
+    own = own_types(t)
+    seeds = Base.IdSet{Core.TypeName}(T.name for T in own if qualified_name(T) in types)
+    grew = true
+    while grew
+        grew = false
+        for T in own
+            T.name in seeds && continue
+            if subtype_of_any(T, seeds) || holds_any(T, seeds)
+                push!(seeds, T.name)
+                grew = true
+            end
+        end
+    end
+    names = copy(types)
+    foreach(T -> T.name in seeds && push!(names, qualified_name(T)), own)
+    for mod in own_modules(t), name in Base.names(mod; all=true)
+        (isdefinedglobal(mod, name) && !made_up(name)) || continue
+        v = getglobal(mod, name)
+        (v isa Function || v isa Module) && continue
+        mentions(v isa Type ? v : typeof(v), seeds) && push!(names, string(mod, '.', name))
+    end
+    return names
+end
+
+# Adds the constants that top-level code computes from one of `names`, and
+# from those constants in turn, until no constant is added: `const C =
+# sizeof(T)` and `const D = C` both change with `T`.  A reason when such code
+# is not a constant, else nothing.
+function computed_constants!(names::Set{String}, t::Target, now::Vector{Definition})
+    pending = collect(names)          # the names whose readers are not followed yet
+    followed = falses(length(now))    # the definitions already followed
+    while !isempty(pending)
+        pattern = names_pattern(unique!(map(last_part, pending)), false)
+        empty!(pending)
+        for (i, d) in enumerate(now)
+            (d.kind == OTHER_KIND && !followed[i] && occursin(pattern, d.text)) || continue
+            followed[i] = true
+            constant = defined_constant(Meta.parse(d.text))
+            constant === nothing && return "top-level code that names a changed type: $(d.file): $(d.text)"
+            for mod in own_modules(t)
+                name = string(mod, '.', constant)
+                if isdefinedglobal(mod, constant) && !(name in names)
+                    push!(names, name)
+                    push!(pending, name)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+# `X` of `const X = ...` or `const X::T = ...`, or nothing.
+function defined_constant(@nospecialize(ex))
+    (Meta.isexpr(ex, :const, 1) && Meta.isexpr(ex.args[1], :(=), 2)) || return nothing
+    lhs = ex.args[1].args[1]
+    Meta.isexpr(lhs, :(::), 2) && (lhs = lhs.args[1])
+    return lhs isa Symbol ? lhs : nothing
+end
+
+# --------------------------------------------------------------- the exports
+
+"""
+    changed_exports(trace, now) -> Vector{String}
+
+The names whose declarations as public differ from the recording's: a
+module exports a name that it did not, no longer exports it, or makes an
+exported name only `public`.  Each module counts on its own: a submodule that
+exports the name too does not hide that the parent no longer does.
+"""
+changed_exports(trace::Trace, now::Vector{Definition}) =
+    sort!(unique!([String(p.name) for p in symdiff(public_names(trace.definitions), public_names(now))]))

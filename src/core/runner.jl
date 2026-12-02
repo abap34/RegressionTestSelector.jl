@@ -1,3 +1,8 @@
+const ENV_MODE = "RTS_MODE"
+const ENV_TRACE = "RTS_TRACE"
+
+const MODE_RECORD = "record"
+
 const NO_HOOK = () -> nothing
 
 # Runs `items` in one outer test set, which reports and throws at its end
@@ -49,7 +54,8 @@ end
 
 Run the test items that the test files declared (`@testitem`), in order,
 each in a module of its own that uses `Test` and the package under test
-(`package_under_test`).  Whether no test item that ran failed.
+(`package_under_test`).  With the environment variables of the mode (see
+`ENV_MODE`), record them.  Whether no test item that ran failed.
 
 The test files do not call it: it runs when the process that declared the
 test items exits (`run_at_exit`).  An interactive session, which does not run
@@ -59,9 +65,27 @@ function run_declared()
     items = copy(declared_items())
     isempty(items) && return true
     package = package_under_test(items)
+    mode = get(ENV, ENV_MODE, "")
     outcomes = Outcome[]
     try
-        run_items!(outcomes, items, package)
+        if mode == MODE_RECORD
+            started = time()
+            recorder = Recorder(Target(package))
+            prepared = time()
+            try
+                run_items!(outcomes, items, package; after=() -> end_item!(recorder))
+            finally
+                if length(outcomes) == length(items)
+                    ran = time()
+                    trace = recorded_trace(recorder, items, outcomes)
+                    pushfirst!(trace.timing, "preparing" => prepared - started,
+                        "running the test items" => ran - prepared, "finishing" => time() - ran)
+                    write_trace(ENV[ENV_TRACE], trace)
+                end
+            end
+        else
+            run_items!(outcomes, items, package)
+        end
     catch err
         # The outer test set throws at its end when a test item failed, which it reported.
         err isa Test.TestSetException || rethrow()

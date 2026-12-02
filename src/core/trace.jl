@@ -1,0 +1,272 @@
+const TRACE_VERSION = "3"
+
+module Tag
+const VERSION = "V"
+const JULIA = "J"
+const ENVIRONMENT = "E"
+const DEFINITION = "D"
+const BINDING = "B"
+const METHOD = "M"
+const LOADED = "L"
+const SIGNATURE = "S"
+const SNIPPET = "N"
+const ITEM = "I"
+const TIMING = "T"
+end
+
+"""
+    Binding
+
+The module whose binding a name means in a module of the package
+(`binding_owner`).
+"""
+struct Binding
+    mod::String
+    name::Symbol
+    owner::String
+end
+
+"""
+    RecordedMethod
+
+A method of the package in the recorded run: its name (the text of its
+signature), the digest of its code, where it is defined, and what its code
+reads besides functions (`value_refs`).
+"""
+struct RecordedMethod
+    key::String
+    digest::String
+    file::String
+    line::Int
+    refs::Vector{String}
+end
+
+"""
+    RecordedItem
+
+A test item in the recorded run: its outcome, the methods and call
+signatures that it used, the snippets that it names and its body (as code
+without line numbers).
+"""
+struct RecordedItem
+    name::String
+    file::String
+    line::Int
+    noskip::Bool
+    outcome::Outcome
+    methods::Vector{Int}
+    signatures::Vector{Int}
+    setup::Vector{Symbol}
+    body::String
+end
+
+"""
+    Trace
+
+A recording: the environment, the definitions and methods of the package,
+and every test item with what it used.
+"""
+struct Trace
+    julia::String
+    environment::Vector{String}
+    definitions::Vector{Definition}
+    bindings::Vector{Binding}
+    methods::Vector{RecordedMethod}
+    loaded::Vector{Int}
+    signatures::Vector{RecordedSignature}
+    snippets::Dict{Symbol,String}
+    items::Vector{RecordedItem}
+    # Seconds of the phases of the recording beyond the test items.
+    timing::Vector{Pair{String,Float64}}
+end
+
+field(s::AbstractString) = replace(s, '\\' => "\\\\", '\t' => "\\t", '\n' => "\\n")
+unfield(s::AbstractString) = replace(s, "\\n" => '\n', "\\t" => '\t', "\\\\" => '\\')
+
+ids(v::Vector{Int}) = join(v, ' ')
+read_ids(s::AbstractString) = isempty(s) ? Int[] : parse.(Int, split(s, ' '))
+
+list(v) = join((replace(string(x), '\\' => "\\\\", ' ' => "\\s") for x in v), ' ')
+read_list(s::AbstractString) = isempty(s) ? String[] : [replace(x, "\\s" => ' ', "\\\\" => '\\') for x in split(s, ' ')]
+
+function write_line(io::IO, tag::String, fields...)
+    print(io, tag)
+    for f in fields
+        print(io, '\t', f)
+    end
+    println(io)
+    return
+end
+
+"""
+    write_trace(path, trace)
+
+Write `trace` to `path` (first to a temporary file, then renamed).
+"""
+function write_trace(path::AbstractString, t::Trace)
+    partial = path * ".partial"
+    open(partial, "w") do io
+        write_line(io, Tag.VERSION, TRACE_VERSION)
+        write_line(io, Tag.JULIA, field(t.julia))
+        foreach(e -> write_line(io, Tag.ENVIRONMENT, field(e)), t.environment)
+        for d in t.definitions
+            write_line(io, Tag.DEFINITION, Int(d.kind), field(d.file), field(d.mod), field(String(d.name)),
+                field(list(d.qualified)), field(d.text))
+        end
+        foreach(b -> write_line(io, Tag.BINDING, field(b.mod), field(String(b.name)), field(b.owner)), t.bindings)
+        for m in t.methods
+            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)))
+        end
+        write_line(io, Tag.LOADED, ids(t.loaded))
+        foreach(s -> write_line(io, Tag.SIGNATURE, Int(s.kind), field(s.callee), field(s.text)), t.signatures)
+        for name in sort!(collect(keys(t.snippets)))
+            write_line(io, Tag.SNIPPET, field(String(name)), field(t.snippets[name]))
+        end
+        for i in t.items
+            o = i.outcome
+            write_line(io, Tag.ITEM, field(i.name), field(i.file), i.line, i.noskip, o.passes, o.fails, o.errors,
+                o.broken, o.seconds, ids(i.methods), ids(i.signatures), field(list(i.setup)), field(i.body))
+        end
+        foreach(((phase, seconds),) -> write_line(io, Tag.TIMING, field(phase), seconds), t.timing)
+    end
+    mv(partial, path; force=true)
+    return path
+end
+
+"""
+    read_trace(path) -> Trace
+
+Read a recording; an error when it is of another version.
+"""
+function read_trace(path::AbstractString)
+    julia = ""
+    environment, definitions, bindings = String[], Definition[], Binding[]
+    methods, loaded, signatures = RecordedMethod[], Int[], RecordedSignature[]
+    snippets, items, timing = Dict{Symbol,String}(), RecordedItem[], Pair{String,Float64}[]
+    for (n, line) in enumerate(eachline(path))
+        f = split(line, '\t')
+        tag = f[1]
+        if tag == Tag.VERSION
+            f[2] == TRACE_VERSION || error("$path is a recording of version $(f[2]), not $TRACE_VERSION")
+        elseif tag == Tag.JULIA
+            julia = unfield(f[2])
+        elseif tag == Tag.ENVIRONMENT
+            push!(environment, unfield(f[2]))
+        elseif tag == Tag.DEFINITION
+            push!(definitions, Definition(DefinitionKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4]),
+                Symbol(unfield(f[5])), unfield(f[7]), read_list(unfield(f[6]))))
+        elseif tag == Tag.BINDING
+            push!(bindings, Binding(unfield(f[2]), Symbol(unfield(f[3])), unfield(f[4])))
+        elseif tag == Tag.METHOD
+            push!(methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_list(unfield(f[6]))))
+        elseif tag == Tag.LOADED
+            append!(loaded, read_ids(f[2]))
+        elseif tag == Tag.SIGNATURE
+            push!(signatures, RecordedSignature(CalleeKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4])))
+        elseif tag == Tag.SNIPPET
+            snippets[Symbol(unfield(f[2]))] = unfield(f[3])
+        elseif tag == Tag.ITEM
+            outcome = Outcome(parse(Int, f[6]), parse(Int, f[7]), parse(Int, f[8]), parse(Int, f[9]), parse(Float64, f[10]))
+            push!(items, RecordedItem(unfield(f[2]), unfield(f[3]), parse(Int, f[4]), parse(Bool, f[5]), outcome,
+                read_ids(f[11]), read_ids(f[12]), Symbol.(read_list(unfield(f[13]))), unfield(f[14])))
+        elseif tag == Tag.TIMING
+            push!(timing, unfield(f[2]) => parse(Float64, f[3]))
+        else
+            error("$path:$n: unknown record $(repr(tag))")
+        end
+    end
+    return Trace(julia, environment, definitions, bindings, methods, loaded, signatures, snippets, items, timing)
+end
+
+"""
+    trace_version(path) -> Union{Nothing,String}
+
+The version of the recording at `path`, read from its first record, or
+nothing when there is no recording there.
+"""
+function trace_version(path::AbstractString)
+    isfile(path) || return nothing
+    f = split(open(readline, path), '\t')
+    return length(f) == 2 && f[1] == Tag.VERSION ? String(f[2]) : nothing
+end
+
+# ------------------------------------------------------------ the environment
+
+julia_version() = string(VERSION, " ", Base.GIT_VERSION_INFO.commit_short)
+
+"""
+    environment(t) -> Vector{String}
+
+Every loaded package but the one under test, with its version, sorted: when
+another version of a dependency is used, every test item runs.
+"""
+function environment(t::Target)
+    out = String[]
+    for (id, mod) in Base.loaded_modules
+        own_module(t, mod) && continue
+        version = pkgversion(mod)
+        push!(out, string(id.name, ' ', version === nothing ? "-" : version))
+    end
+    return sort!(unique!(out))
+end
+
+# ------------------------------------------------------------------- bindings
+
+"""
+    bindings(t, names) -> Vector{Binding}
+
+The module that each of `names` means in each module of the package, where
+it means something.
+"""
+function bindings(t::Target, names)
+    out = Binding[]
+    for mod in own_modules(t), name in sort!(collect(names))
+        owner = binding_owner(GlobalRef(mod, name))
+        owner == UNDEFINED_BINDING || push!(out, Binding(string(mod), name, owner))
+    end
+    return out
+end
+
+# ------------------------------------------------------------------ the code
+
+# The macros whose value is where they are written.
+const LOCATION_MACROS = (Symbol("@__LINE__"), Symbol("@__FILE__"), Symbol("@__DIR__"))
+
+uses_location(@nospecialize(ex)) = ex isa Expr && (is_macro_call(ex, LOCATION_MACROS) || any(uses_location, ex.args))
+
+"""
+    located_text(ex) -> String
+
+The code of a test item or a snippet as text: without line numbers
+(`expr_text`), so that it can move; but with them, and with its file, when
+it uses where it is (`@__LINE__`, `@__FILE__`, `@__DIR__`): moved, it does
+something else.
+"""
+located_text(@nospecialize(ex)) = uses_location(ex) ? string(ex) : expr_text(ex)
+
+"""
+    item_code(snippets, setup, body) -> String
+
+The code that a test item runs: the texts of the snippets that it names, in
+order, and its body.  The code of a snippet that does not exist is empty.
+"""
+item_code(snippets::AbstractDict{Symbol,String}, setup::Vector{Symbol}, body::String) =
+    join(push!(String[get(snippets, s, "") for s in setup], body), '\n')
+
+item_code(trace::Trace, r::RecordedItem) = item_code(trace.snippets, r.setup, r.body)
+
+"""
+    snippet_texts(items) -> Dict{Symbol,String}
+
+The code of every snippet that one of `items` names (`located_text`).
+A snippet that is not declared has no code: the test item that names it
+fails when it runs.
+"""
+function snippet_texts(items::Vector{Item})
+    out = Dict{Symbol,String}()
+    for item in items, name in item.setup
+        s = get(DECLARED_SNIPPETS, name, nothing)
+        s === nothing || haskey(out, name) || (out[name] = located_text(s.code))
+    end
+    return out
+end

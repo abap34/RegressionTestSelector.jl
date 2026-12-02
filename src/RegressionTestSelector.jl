@@ -12,8 +12,12 @@ setup snippets and test items that are independent of each other.
         @test mysum(XS) == 6
     end
 
-The test items run when the process exits, after the test files were read
-(see `run_declared`).
+The test items run when the process exits, after the test files were read:
+every test item, or every one recorded (what each test item used of the
+package); environment variables choose which (see `run_declared`).
+
+What a test item depends on is what the compiler knows: the calls that it
+dispatched, followed over the edges of the compiled code.
 """
 module RegressionTestSelector
 
@@ -25,6 +29,21 @@ export @noskip, @testitem, @testsnippet
 # How tests are written, and running one test item.
 include("core/items.jl")
 include("core/run.jl")
+
+# What a test item depends on: the package under test, the dispatch cache,
+# generated functions, and the edges of the compiled code.
+include("core/package.jl")
+include("core/texts.jl")
+include("core/cache.jl")
+include("core/generated.jl")
+include("core/edges.jl")
+
+# Recordings.
+include("core/sources.jl")
+include("core/reach.jl")
+include("core/trace.jl")
+include("core/definitions.jl")
+include("core/record.jl")
 
 include("core/runner.jl")
 
