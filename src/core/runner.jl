@@ -123,11 +123,13 @@ function run_declared()
             recorder = Recorder(Target(package))
             prepared = time()
             try
-                run_items!(outcomes, ordered, package; after=() -> end_item!(recorder))
+                # The test items define methods and load packages: what
+                # follows them runs in the newest world, where those are.
+                run_items!(outcomes, ordered, package; after=() -> Base.invokelatest(end_item!, recorder))
             finally
                 if length(outcomes) == length(ordered)
                     ran = time()
-                    trace = recorded_trace(recorder, ordered, outcomes)
+                    trace = Base.invokelatest(recorded_trace, recorder, ordered, outcomes)
                     pushfirst!(trace.timing, "preparing" => prepared - started,
                         "running the test items" => ran - prepared, "finishing" => time() - ran)
                     mkpath(dirname(trace_file))
@@ -189,7 +191,9 @@ package registers after the first test item is declared runs before them.
 function run_at_exit(code::Integer)
     code == 0 || return nothing
     passed = try
-        run_declared()
+        # A hook of `atexit` runs in the world in which it was registered:
+        # the methods that the test items defined or loaded are newer.
+        Base.invokelatest(run_declared)
     catch err
         @error "RegressionTestSelector: the test items could not run" exception = (err, catch_backtrace())
         false

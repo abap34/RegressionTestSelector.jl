@@ -48,3 +48,25 @@ end
 @testitem "a generated function has a digest" setup=[Package, Trees, GeneratedFunction] begin
     @test !isempty(R.method_digest(NAMES, only(methods(sum_of_fields))))
 end
+
+@testitem "the text of a type qualifies every name, also of a function in it" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    @test R.type_text(names, Dict{Int,String}) == "Base.Dict{Core.Int64, Core.String}"
+    # `show` with `:module => nothing` throws for a function in a type.
+    @test R.type_text(names, Val{sin}) == "Base.Val{Base.sin}"
+end
+
+@testitem "a value of an immutable type that a macro left in code is in the digest by its fields" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    m = Module(:Holder)
+    Core.eval(m, :(struct Pattern
+        ex::Any
+    end))
+    P = Base.invokelatest(getglobal, m, :Pattern)
+    Core.eval(m, :(f() = $(Base.invokelatest(P, :(x + 1)))))
+    Core.eval(m, :(g() = $(Base.invokelatest(P, :(x + 2)))))
+    Core.eval(m, :(h() = $(Base.invokelatest(P, :(x + 1)))))
+    digest(name) = R.method_digest(names, only(methods(Base.invokelatest(getglobal, m, name))))
+    @test digest(:f) != "" && digest(:f) != digest(:g)
+    @test digest(:f) == digest(:h)
+end

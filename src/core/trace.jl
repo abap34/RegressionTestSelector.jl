@@ -1,4 +1,4 @@
-const TRACE_VERSION = "4"
+const TRACE_VERSION = "5"
 
 module Tag
 const VERSION = "V"
@@ -8,6 +8,7 @@ const DEFINITION = "D"
 const BINDING = "B"
 const METHOD = "M"
 const LOADED = "L"
+const LOADED_CALLS = "C"
 const SIGNATURE = "S"
 const SNIPPET = "N"
 const ITEM = "I"
@@ -78,7 +79,10 @@ struct Trace
     definitions::Vector{Definition}
     bindings::Vector{Binding}
     methods::Vector{RecordedMethod}
+    # What the code that ran when the package loaded may have run
+    # (`LoadedCode`): methods, and call signatures, by id.
     loaded::Vector{Int}
+    loaded_calls::Vector{Int}
     signatures::Vector{RecordedSignature}
     snippets::Dict{Symbol,String}
     items::Vector{RecordedItem}
@@ -124,6 +128,7 @@ function write_trace(path::AbstractString, t::Trace)
             write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)))
         end
         write_line(io, Tag.LOADED, ids(t.loaded))
+        write_line(io, Tag.LOADED_CALLS, ids(t.loaded_calls))
         foreach(s -> write_line(io, Tag.SIGNATURE, Int(s.kind), field(s.callee), field(s.text)), t.signatures)
         for name in sort!(collect(keys(t.snippets)))
             write_line(io, Tag.SNIPPET, field(String(name)), field(t.snippets[name]))
@@ -148,7 +153,7 @@ Read a recording; an error when it is of another version.
 function read_trace(path::AbstractString)
     julia = ""
     environment, definitions, bindings = String[], Definition[], Binding[]
-    methods, loaded, signatures = RecordedMethod[], Int[], RecordedSignature[]
+    methods, loaded, loaded_calls, signatures = RecordedMethod[], Int[], Int[], RecordedSignature[]
     snippets, items, timing = Dict{Symbol,String}(), RecordedItem[], Pair{String,Float64}[]
     for (n, line) in enumerate(eachline(path))
         f = split(line, '\t')
@@ -168,6 +173,8 @@ function read_trace(path::AbstractString)
             push!(methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_list(unfield(f[6]))))
         elseif tag == Tag.LOADED
             append!(loaded, read_ids(f[2]))
+        elseif tag == Tag.LOADED_CALLS
+            append!(loaded_calls, read_ids(f[2]))
         elseif tag == Tag.SIGNATURE
             push!(signatures, RecordedSignature(CalleeKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4])))
         elseif tag == Tag.SNIPPET
@@ -183,7 +190,8 @@ function read_trace(path::AbstractString)
             error("$path:$n: unknown record $(repr(tag))")
         end
     end
-    return Trace(julia, environment, definitions, bindings, methods, loaded, signatures, snippets, items, timing)
+    return Trace(julia, environment, definitions, bindings, methods, loaded, loaded_calls, signatures, snippets, items,
+        timing)
 end
 
 """

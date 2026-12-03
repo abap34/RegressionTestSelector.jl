@@ -3,9 +3,14 @@
 # but itself, which tells most signatures apart without subtyping.
 @enum CalleeKind FUNCTION = 1 CONSTRUCTOR = 2 OTHER_CALLEE = 3
 
-# How the text of a type that the module of a test item defines begins
-# (`Main.var"@testitem name".var"#1#2"`).
-const ITEM_TYPE_PREFIX = string(nameof(Main), ".var\"", ITEM_MODULE_PREFIX)
+# How the text of a type of the code of the tests begins: of `Main` or a
+# module under it, such as the module of a test item
+# (`Main.var"@testitem name".var"#1#2"`) or of the code that `julia -e` runs
+# (`Main.anonymous`).
+const TEST_CODE_PREFIX = string(nameof(Main), '.')
+# How the text of a callee of the code of the tests begins: a callable of a
+# type of it (a closure), or a function of it (`typeof(Main.helper)`).
+const TEST_CALLEE_PREFIXES = (TEST_CODE_PREFIX, string("typeof(", TEST_CODE_PREFIX))
 
 # What a signature calls: its first parameter.
 function callee_type(@nospecialize(sig))
@@ -194,9 +199,10 @@ function may_reach(reader::TypeReader, m::Method, key::String, call::RecordedSig
     if kind != OTHER_CALLEE && call.kind != OTHER_CALLEE
         kind == call.kind || return false
     end
-    # A function of a test item's module, such as a closure in its code, does
-    # not exist here, and no method of the package is a method of it.
-    kind == FUNCTION && call.kind == FUNCTION && startswith(call.callee, ITEM_TYPE_PREFIX) && return false
+    # A function of the code of the tests, such as a closure in the code of a
+    # test item, does not exist here, and no method of the package is a
+    # method of it.
+    kind == FUNCTION && call.kind == FUNCTION && any(p -> startswith(call.callee, p), TEST_CALLEE_PREFIXES) && return false
     # Most calls call something else.  That is seen from the first parameter
     # alone, which many calls share, before the whole signature is read.
     pair = (key, call.callee)
@@ -206,6 +212,14 @@ function may_reach(reader::TypeReader, m::Method, key::String, call::RecordedSig
         meets = reader.callees[pair] = recorded === nothing || typeintersect(recorded, callee) !== Union{}
     end
     meets || return false
+    # A callee that cannot be read here (a closure of a module that the code
+    # of the tests made) does not exist here, where the added method does:
+    # it is not the callee of the method when that is a function or another
+    # type that is not abstract.
+    if read_type(reader, call.callee) === nothing
+        body = Base.unwrap_unionall(callee)
+        body isa DataType && !isabstracttype(body) && return false
+    end
     # Parts of the signature that cannot be read here are types of the test
     # code, which are taken to be any type.
     sig = read_type(reader, call.text)

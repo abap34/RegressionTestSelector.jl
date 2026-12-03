@@ -85,6 +85,34 @@ function take_dispatched!(t::Target)
     return taken
 end
 
+# Whether `mi` is code of this package, which the runner calls between test items.
+own_code(@nospecialize(mi)) =
+    mi isa Core.MethodInstance && mi.def isa Method && Base.moduleroot(mi.def.module) === @__MODULE__
+
+"""
+    take_invoked!(methods) -> Vector{Core.MethodInstance}
+
+Take every valid entry of the caches of `invoke` of `methods`, and retire
+it: what `invoke` called since, which leaves no entry in the dispatch cache
+(`take_dispatched!`).  `jl_gf_invoke_by_method` looks these caches up in
+world 1, and its entries are valid from world 1 to world 1.
+"""
+function take_invoked!(methods::Vector{Method})
+    taken = Core.MethodInstance[]
+    for m in methods
+        invokes = m.invokes
+        invokes === nothing && continue
+        each_typemap_entry(invokes) do entry
+            entry.max_world == NO_WORLD && return
+            mi = entry.func
+            mi isa Core.MethodInstance && push!(taken, mi)
+            setfield!(entry, :max_world, NO_WORLD, :release)
+            return
+        end
+    end
+    return taken
+end
+
 """
     retire_dispatch_cache!()
 

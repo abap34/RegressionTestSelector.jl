@@ -31,7 +31,8 @@ function changed_definition(recorded::Vector{String}, current::Vector{String})
     return something(first_missing(current, recorded), first_missing(recorded, current), Some("their order"))
 end
 
-other_texts(definitions::Vector{Definition}) = [string(d.file, ": ", d.text) for d in definitions if d.kind == OTHER_KIND]
+other_text(d::Definition) = string(d.file, ": ", d.text)
+other_texts(definitions::Vector{Definition}) = [other_text(d) for d in definitions if d.kind == OTHER_KIND]
 
 """
     MethodChanges
@@ -152,34 +153,36 @@ function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code
     end
     any(in(c.reached), r.signatures) && return "its calls may reach an added method"
     i = findfirst(in(c.touched.methods), r.methods)
-    i === nothing || return string("uses a method that reads a changed type: ", call_text(trace.methods[r.methods[i]].key))
+    i === nothing || return string("uses a method that reads a changed type or constant: ", call_text(trace.methods[r.methods[i]].key))
     any(in(c.touched.signatures), r.signatures) && return "its calls involve a changed type"
     names_type = c.touched.code
-    names_type !== nothing && occursin(names_type, code) && return "its code names a name that a changed type reaches"
+    names_type !== nothing && occursin(names_type, code) && return "its code names a name that a changed type or constant reaches"
     names_export = c.exports
     names_export !== nothing && occursin(names_export, code) && return "its code names a name whose export changed"
     return ""
 end
 
 """
-    run_all_reason(trace, t, now) -> Union{Nothing,String}
+    run_all_reason(trace, t) -> Union{Nothing,String}
 
 Why every test item runs, or nothing: a change that the selection does not
-follow.  `now` are the definitions of the package as it is.
+follow.
 """
-function run_all_reason(trace::Trace, t::Target, now::Vector{Definition})
+function run_all_reason(trace::Trace, t::Target)
     trace.julia == julia_version() || return "another Julia: $(trace.julia) was recorded"
     loaded = environment(t)
     differing = first_missing(loaded, trace.environment)
     differing === nothing || return "another environment: $differing"
     gone = first_missing(trace.environment, loaded)
     gone === nothing || return "another environment: $gone is not loaded"
-    other = changed_definition(other_texts(trace.definitions), other_texts(now))
-    other === nothing || return "a definition that is not a method changed: $other"
     binding = changed_binding(trace, t)
     binding === nothing || return "a name of the package means something else: $binding"
     return nothing
 end
+
+# Whether the text `text` holds `name` (a name, or a qualified name) as a whole word.
+names_word(text::AbstractString, name::AbstractString) =
+    occursin(Regex(string("(?<![A-Za-z0-9_!.])", replace(name, "." => "\\."), "(?![A-Za-z0-9_!])")), text)
 
 """
     changes_since(trace, t) -> Changes
@@ -190,16 +193,19 @@ why (`unfollowed`).
 """
 function changes_since(trace::Trace, t::Target)
     now = with_type_names(t, package_sources(t).definitions)
-    reason = run_all_reason(trace, t, now)
+    reason = run_all_reason(trace, t)
     reason === nothing || return unfollowed(reason)
     types = type_changes(trace, t, now)
     types.reason === nothing || return unfollowed(types.reason)
+    constants = constant_changes(trace, t, now)
+    constants isa String && return unfollowed(constants)
     names = Names(t)
     by_key = methods_by_key(t, names)
     clash = findfirst(ms -> length(ms) > 1, by_key)
     clash === nothing || return unfollowed("two methods of the package have the signature $clash")
     methods = method_changes(trace, names, Dict(key => only(ms) for (key, ms) in by_key))
-    touch = touched(trace, types)
+    # A changed constant reaches the test items as a changed type does.
+    touch = touched(trace, TypeChanges(types.changed, union(types.names, constants), nothing))
     for id in trace.loaded
         (id in methods.changed || id in touch.methods) || continue
         return unfollowed("a method that may have run when the package loaded changed or reads a changed type: " *
@@ -209,9 +215,14 @@ function changes_since(trace::Trace, t::Target)
         always_involved(t, m.sig) ||
             return unfollowed("a method that can be called without a type of the package was added: " * call_text(key))
     end
+    reached = reached_signatures(trace, names, methods.added)
+    for id in trace.loaded_calls
+        id in reached || continue
+        return unfollowed("a method was added that may take a call made when the package loaded: " *
+                          call_text(trace.signatures[id].text))
+    end
     exported = changed_exports(trace, now)
-    return Changes(nothing, types, methods, reached_signatures(trace, names, methods.added), touch, exported,
-        isempty(exported) ? nothing : names_pattern(exported, false))
+    return Changes(nothing, types, methods, reached, touch, exported, isempty(exported) ? nothing : names_pattern(exported, false))
 end
 
 """

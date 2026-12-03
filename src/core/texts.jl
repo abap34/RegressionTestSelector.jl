@@ -123,13 +123,18 @@ end
 
 single_line(text::AbstractString) = replace(text, r"[\t\n]" => " ")
 
+# A module that sees no name, not even those of Base and Core: shown from it,
+# every name is qualified.  (`:module => nothing` says the same to most of
+# `show`, but `show` of a function in a type, `Val{sin}`, throws with it.)
+const NO_MODULE = OncePerProcess{Module}(() -> Module(:NoModule, false, false))
+
 """
     type_text(names, T) -> String
 
 The text of a type that another process reads back as the same type.
 """
 function type_text(names::Names, @nospecialize(T))
-    text = sprint(show, T; context=(:module => nothing, :compact => false))
+    text = sprint(show, T; context=(:module => NO_MODULE(), :compact => false))
     occursin("var\"", text) || return single_line(text)
     text = with_stable_variables(text)
     # `quoted` is `var"name"`; the name is taken by characters, not bytes
@@ -289,6 +294,15 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
         # Data that a macro left in the code, such as the format of `@printf`.
         print(io, "V:", type_text(names, typeof(x)), ':')
         show(IOContext(io, :limit => false), x)
+    elseif isstructtype(typeof(x)) && !ismutable(x)
+        # A value of an immutable type that a macro left in the code, by its
+        # fields (the pattern `MacroTools.OrBind` of `@capture`, of expressions).
+        print(io, "S:", type_text(names, typeof(x)), '{')
+        for i in 1:nfields(x)
+            isdefined(x, i) ? code_text(io, names, getfield(x, i), gensyms) : print(io, "#undef")
+            print(io, ',')
+        end
+        print(io, '}')
     else
         throw(NoStableText())
     end

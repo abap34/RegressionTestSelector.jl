@@ -215,7 +215,7 @@ function computed_constants!(names::Set{String}, t::Target, now::Vector{Definiti
             (d.kind == OTHER_KIND && !followed[i] && any(in(wanted), d.uses)) || continue
             followed[i] = true
             constant = defined_constant(Meta.parse(d.text))
-            constant === nothing && return "top-level code that names a changed type: $(d.file): $(d.text)"
+            constant === nothing && return "top-level code that names a changed type or constant: $(d.file): $(d.text)"
             for mod in own_modules(t)
                 name = string(mod, '.', constant)
                 if isdefinedglobal(mod, constant) && !(name in names)
@@ -226,6 +226,43 @@ function computed_constants!(names::Set{String}, t::Target, now::Vector{Definiti
         end
     end
     return nothing
+end
+
+"""
+    constant_changes(trace, t, now) -> Union{Set{String},String}
+
+The constants whose definitions changed since the recording (`const X =
+...`: another value, added or gone), as `Module.name` names, with the
+constants that top-level code computes from them (`computed_constants!`).
+A reason instead, when every test item runs: a changed definition that is
+not a method is not one of a constant; a type definition names one.
+Otherwise a test item depends on a changed constant through the methods
+that read it (`refs`, also of a generator) and through its own code, as on
+a changed type (`touched`).
+"""
+function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
+    before, after = other_texts(trace.definitions), other_texts(now)
+    before == after && return Set{String}()
+    sort(before) == sort(after) && return "the definitions that are not methods moved"
+    changed = [[d for d in trace.definitions if d.kind == OTHER_KIND && !(other_text(d) in after)];
+               [d for d in now if d.kind == OTHER_KIND && !(other_text(d) in before)]]
+    names = Set{String}()
+    for d in changed
+        constant = defined_constant(Meta.parse(d.text))
+        constant === nothing && return "a definition that is not a method changed: $(other_text(d))"
+        candidates = String[string(mod, '.', constant) for mod in own_modules(t) if isdefinedglobal(mod, constant)]
+        isempty(d.mod) || push!(candidates, string(d.mod, '.', constant))
+        # A file that the package includes while it runs defines it, in no module seen here.
+        isempty(candidates) && return "a changed constant that no module of the package defines now: $(other_text(d))"
+        union!(names, candidates)
+    end
+    reason = computed_constants!(names, t, now)
+    reason === nothing || return reason
+    for d in now, n in names
+        d.kind == TYPE_KIND && names_word(d.text, last_part(n)) &&
+            return "a type definition names a changed constant: $(d.file): $(d.name)"
+    end
+    return names
 end
 
 # `X` of `const X = ...` or `const X::T = ...`, or nothing.

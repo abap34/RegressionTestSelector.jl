@@ -18,30 +18,46 @@ end
 
 What a recording run keeps while the test items run: what the package was
 when the tests began (its environment, its definitions that are not
-methods, what the names of its top-level code meant, and its methods that
-had compiled code, which may have run while it was precompiled or loaded),
-and what each test item dispatched.
+methods, what the names of its top-level code meant, and where the code that
+ran when it loaded is found, `load_roots`), and what each test item
+dispatched.
 """
 struct Recorder
     target::Target
     environment::Vector{String}
     definitions::Vector{Definition}
     bindings::Vector{Binding}
-    loaded::Vector{Method}
+    # Where the code that ran when the package loaded is found
+    # (`load_roots`): what was called in this process, and the compiled code.
+    load_called::Dispatched
+    load_compiled::Dispatched
+    # The methods of the package when the tests began, whose caches of
+    # `invoke` are taken with the dispatch cache (`take_invoked!`), and the
+    # digests of their code then (`method_digest`): code may hold values
+    # that the test items change (a cache in a `let` around a function),
+    # and a selection digests the code as it is when the package loaded.
+    own::Vector{Method}
+    digests::IdDict{Method,String}
     dispatched::Vector{Dispatched}
     # Seconds spent walking the dispatch cache at the boundaries.
     walking::Base.RefValue{Float64}
 end
 
 function Recorder(t::Target)
-    loaded = Method[m for m in own_methods(t) if any(has_live_code, method_instances(m))]
+    # What loading the package and declaring the tests dispatched is no test
+    # item's: it is among where the code that ran when the package loaded is
+    # found.  It is taken before the sources are read.
+    own = own_methods(t)
+    called = called_roots(t, own)
+    compiled = compiled_roots(t)
     sources = package_sources(t)
     definitions = with_type_names(t, sources.definitions)
     meanings = bindings(t, sources.names)
-    # What loading the package, declaring the tests and reading its sources
-    # dispatched is no test item's.
+    names = Names(t)
+    digests = IdDict{Method,String}(m => method_digest(names, m) for m in own)
+    # What reading the sources and digesting the methods dispatched is neither.
     take_dispatched!(t)
-    return Recorder(t, environment(t), definitions, meanings, loaded, Dispatched[], Ref(0.0))
+    return Recorder(t, environment(t), definitions, meanings, called, compiled, own, digests, Dispatched[], Ref(0.0))
 end
 
 # What a test item dispatched is taken when it ends.  Between test items, the
@@ -63,25 +79,25 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     t = r.target
     timing = Pair{String,Float64}["walking the dispatch cache" => r.walking[]]
     timed(f, phase) = (started = time(); x = f(); push!(timing, phase => time() - started); x)
-    uses = timed(() -> attribute(t, r.dispatched), "following the edges")
+    uses = timed(() -> attribute(t, [r.dispatched; r.load_called; r.load_compiled]), "following the edges")
+    compiled_uses = pop!(uses)
+    called_uses = pop!(uses)
     names = timed(() -> Names(t), "naming")
     methods = own_methods(t)
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
     recorded = timed("digesting the methods") do
-        RecordedMethod[RecordedMethod(method_key(names, m), method_digest(names, m), String(m.file), m.line,
-                           value_refs(t, m)) for m in methods]
+        RecordedMethod[RecordedMethod(method_key(names, m), get(() -> method_digest(names, m), r.digests, m),
+                           String(m.file), m.line, value_refs(t, m)) for m in methods]
     end
     # Each type is named once; two types with the same text are one signature.
     signatures = RecordedSignature[]
     id_of_text = Dict{String,Int}()
     id_of_type = IdDict{Any,Int}()
-    function signature_id(@nospecialize(sig))
-        s = RecordedSignature(names, sig)
-        return get!(id_of_text, s.text) do
-            push!(signatures, s)
-            length(signatures)
-        end
+    recorded_signature_id(s::RecordedSignature) = get!(id_of_text, s.text) do
+        push!(signatures, s)
+        length(signatures)
     end
+    signature_id(@nospecialize(sig)) = recorded_signature_id(RecordedSignature(names, sig))
     signature_ids(sigs) = sort!(unique!(Int[memo!(signature_id, id_of_type, sig) for sig in sigs]))
     sigs = timed(() -> [signature_ids(u.signatures) for u in uses], "naming the signatures")
     snippets, bodies = timed(() -> (snippet_texts(items), [located_text(item.code) for item in items]),
@@ -94,7 +110,13 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
         push!(recorded_items, RecordedItem(item.name, item.file, item.line, item.noskip, outcome, first.(reached),
             parents, Int[r.through for (_, r) in reached], s, item.setup, body))
     end
-    loaded = sort!(Int[id[m] for m in r.loaded if haskey(id, m)])
-    return Trace(julia_version(), r.environment, r.definitions, r.bindings, recorded, loaded, signatures, snippets,
-        recorded_items, timing)
+    loaded = timed("finding what ran when the package loaded") do
+        called = loaded_code(t, called_uses)
+        combined(called, loaded_code(t, compiled_uses))
+    end
+    id_of_key = Dict(m.key => i for (i, m) in enumerate(recorded))
+    loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
+    loaded_calls = sort!(unique!(Int[recorded_signature_id(s) for s in loaded.signatures]))
+    return Trace(julia_version(), r.environment, r.definitions, r.bindings, recorded, loaded_methods, loaded_calls,
+        signatures, snippets, recorded_items, timing)
 end
