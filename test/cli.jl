@@ -2,13 +2,14 @@
     const CLI = R.CLI
     options(args...) = CLI.JobOptions(collect(String, args))
     # Options of a job of the package in `dir`.
-    job_options(dir; record=CLI.RECORD_AUTO, default_branch="") = CLI.JobOptions(dir, record, default_branch, String[])
+    job_options(dir; record=CLI.RECORD_AUTO, default_branch="", assume=()) =
+        CLI.JobOptions(dir, record, default_branch, String[], assume)
 end
 
 @testitem "the options of a job" setup=[Package, Command] begin
     o = options("ci", "pkg")
     @test o.pkgdir == abspath("pkg")
-    @test o.record == CLI.RECORD_AUTO && o.default_branch == "" && o.ignore == String[]
+    @test o.record == CLI.RECORD_AUTO && o.default_branch == "" && o.ignore == String[] && o.assume == ()
     o = options("ci", "--ignore=docs/**", "/tmp/pkg", "--record=always", "--ignore=*.md", "--default-branch=main")
     @test o.pkgdir == "/tmp/pkg"
     @test o.record == CLI.RECORD_ALWAYS && o.default_branch == "main"
@@ -18,6 +19,8 @@ end
     @test options("ci", "pkg", "--ignore=a=b").ignore == ["a=b"]
     # GitHub Actions gives no default branch in the event of a scheduled run.
     @test options("ci", "pkg", "--default-branch=").default_branch == ""
+    @test options("ci", "pkg", "--assume=workloads").assume == (R.ASSUME_WORKLOADS,)
+    @test options("ci", "pkg", "--assume=").assume == ()
 end
 
 @testitem "a wrong command line says what is wrong, and how to write it" setup=[Package, Command] begin
@@ -28,6 +31,7 @@ end
         ["ci", "pkg", "--record=sometimes"] => "--record is one of auto, always, never",
         ["ci", "pkg", "--record=always", "--record=never"] => "--record is given twice",
         ["ci", "pkg", "--recording=rec"] => "unknown option --recording",
+        ["ci", "pkg", "--assume=everything"] => "--assume is a list of dependents, macros, workloads",
         ["ci", "pkg", "--keep=1"] => "unknown option --keep",
         ["ci", "pkg", "--always-record"] => "unknown option --always-record")
         err = try
@@ -81,6 +85,12 @@ end
         @test reason(o, Dict{String,String}()) == "a file that the tests do not follow changed: data.txt"
         # A file that is ignored now does not count, also when it was recorded.
         @test reason(o, Dict{String,String}(), R.IgnoredPaths(["*.txt"])) === nothing
+        # A recording that assumed what the job does not assume is recorded again.
+        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nJ\tj\nA\tworkloads\n")
+        @test reason(o, files) == "the recording assumes workloads, which this job does not"
+        @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
+        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nJ\tj\nA\t\n")
+        @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
         # A job that must record records whatever it finds.
         @test CLI.record_reason(o, files, none, R.GitHubVars(; event=R.SCHEDULE_EVENT)) == "a scheduled run records"
     end

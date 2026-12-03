@@ -215,6 +215,12 @@ function changes_since(trace::Trace, t::Target)
         always_involved(t, m.sig) ||
             return unfollowed("a method that can be called without a type of the package was added: " * call_text(key))
     end
+    if !isempty(trace.dependents) && !(ASSUME_DEPENDENTS in trace.assume) &&
+       !(isempty(methods.changed) && isempty(methods.added) && isempty(constants))
+        return unfollowed(string("the tests load packages that depend on the package (", join(trace.dependents, ", "),
+            "), whose code that ran when they were precompiled may have used a method that changed or a method that was added (",
+            ENV_ASSUME, "=", ASSUME_VALUES[ASSUME_DEPENDENTS], " assumes it did not)"))
+    end
     reached = reached_signatures(trace, names, methods.added)
     for id in trace.loaded_calls
         id in reached || continue

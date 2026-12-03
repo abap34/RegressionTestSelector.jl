@@ -120,7 +120,7 @@ function run_declared()
     try
         if vars.mode == MODE_RECORD
             started = time()
-            recorder = Recorder(Target(package))
+            recorder = Recorder(Target(package), vars.assume)
             prepared = time()
             try
                 # The test items define methods and load packages: what

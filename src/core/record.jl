@@ -20,10 +20,11 @@ What a recording run keeps while the test items run: what the package was
 when the tests began (its environment, its definitions that are not
 methods, what the names of its top-level code meant, and where the code that
 ran when it loaded is found, `load_roots`), and what each test item
-dispatched.
+dispatched.  `assume` is what the recording assumes (`Assumption`).
 """
 struct Recorder
     target::Target
+    assume::Tuple{Vararg{Assumption}}
     environment::Vector{String}
     definitions::Vector{Definition}
     bindings::Vector{Binding}
@@ -43,7 +44,7 @@ struct Recorder
     walking::Base.RefValue{Float64}
 end
 
-function Recorder(t::Target)
+function Recorder(t::Target, assume::Tuple{Vararg{Assumption}}=())
     # What loading the package and declaring the tests dispatched is no test
     # item's: it is among where the code that ran when the package loaded is
     # found.  It is taken before the sources are read.
@@ -57,7 +58,8 @@ function Recorder(t::Target)
     digests = IdDict{Method,String}(m => method_digest(names, m) for m in own)
     # What reading the sources and digesting the methods dispatched is neither.
     take_dispatched!(t)
-    return Recorder(t, environment(t), definitions, meanings, called, compiled, own, digests, Dispatched[], Ref(0.0))
+    return Recorder(t, assume, environment(t), definitions, meanings, called, compiled, own, digests, Dispatched[],
+        Ref(0.0))
 end
 
 # What a test item dispatched is taken when it ends.  Between test items, the
@@ -111,12 +113,16 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
             parents, Int[r.through for (_, r) in reached], s, item.setup, body))
     end
     loaded = timed("finding what ran when the package loaded") do
+        # Assuming workloads, the compiled code is what loading the package
+        # without them compiled, in another process; what the code of the
+        # tests called here is kept.
         called = loaded_code(t, called_uses)
-        combined(called, loaded_code(t, compiled_uses))
+        without = ASSUME_WORKLOADS in r.assume && has_workloads(t) ? loaded_without_workloads(t) : nothing
+        combined(called, without === nothing ? loaded_code(t, compiled_uses) : without)
     end
     id_of_key = Dict(m.key => i for (i, m) in enumerate(recorded))
     loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
     loaded_calls = sort!(unique!(Int[recorded_signature_id(s) for s in loaded.signatures]))
     return Trace(julia_version(), r.environment, r.definitions, r.bindings, recorded, loaded_methods, loaded_calls,
-        signatures, snippets, recorded_items, timing)
+        signatures, snippets, recorded_items, timing, r.assume, dependents(t))
 end

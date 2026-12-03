@@ -9,6 +9,8 @@ const BINDING = "B"
 const METHOD = "M"
 const LOADED = "L"
 const LOADED_CALLS = "C"
+const ASSUMPTIONS = "A"
+const DEPENDENTS = "U"
 const SIGNATURE = "S"
 const SNIPPET = "N"
 const ITEM = "I"
@@ -88,6 +90,10 @@ struct Trace
     items::Vector{RecordedItem}
     # Seconds of the phases of the recording beyond the test items.
     timing::Vector{Pair{String,Float64}}
+    # What the recording assumed (`Assumption`).
+    assume::Tuple{Vararg{Assumption}}
+    # The packages that depend on the package and that the tests loaded (`dependents`).
+    dependents::Vector{String}
 end
 
 field(s::AbstractString) = replace(s, '\\' => "\\\\", '\t' => "\\t", '\n' => "\\n")
@@ -118,6 +124,8 @@ function write_trace(path::AbstractString, t::Trace)
     open(partial, "w") do io
         write_line(io, Tag.VERSION, TRACE_VERSION)
         write_line(io, Tag.JULIA, field(t.julia))
+        write_line(io, Tag.ASSUMPTIONS, assumptions_text(t.assume))
+        write_line(io, Tag.DEPENDENTS, field(list(t.dependents)))
         foreach(e -> write_line(io, Tag.ENVIRONMENT, field(e)), t.environment)
         for d in t.definitions
             write_line(io, Tag.DEFINITION, Int(d.kind), field(d.file), field(d.mod), field(String(d.name)),
@@ -152,6 +160,8 @@ Read a recording; an error when it is of another version.
 """
 function read_trace(path::AbstractString)
     julia = ""
+    assume = ()
+    users = String[]
     environment, definitions, bindings = String[], Definition[], Binding[]
     methods, loaded, loaded_calls, signatures = RecordedMethod[], Int[], Int[], RecordedSignature[]
     snippets, items, timing = Dict{Symbol,String}(), RecordedItem[], Pair{String,Float64}[]
@@ -162,6 +172,10 @@ function read_trace(path::AbstractString)
             f[2] == TRACE_VERSION || error("$path is a recording of version $(f[2]), not $TRACE_VERSION")
         elseif tag == Tag.JULIA
             julia = unfield(f[2])
+        elseif tag == Tag.ASSUMPTIONS
+            assume = parse_assumptions(f[2])
+        elseif tag == Tag.DEPENDENTS
+            append!(users, read_list(unfield(f[2])))
         elseif tag == Tag.ENVIRONMENT
             push!(environment, unfield(f[2]))
         elseif tag == Tag.DEFINITION
@@ -191,7 +205,7 @@ function read_trace(path::AbstractString)
         end
     end
     return Trace(julia, environment, definitions, bindings, methods, loaded, loaded_calls, signatures, snippets, items,
-        timing)
+        timing, assume, users)
 end
 
 """
@@ -204,6 +218,21 @@ function trace_version(path::AbstractString)
     isfile(path) || return nothing
     f = split(open(readline, path), '\t')
     return length(f) == 2 && f[1] == Tag.VERSION ? String(f[2]) : nothing
+end
+
+"""
+    trace_assumptions(path) -> Tuple{Vararg{Assumption}}
+
+What the recording at `path` assumed (`Assumption`), from its first lines;
+none when it says nothing of it.
+"""
+function trace_assumptions(path::AbstractString)
+    for line in eachline(path)
+        f = split(line, '\t')
+        f[1] == Tag.ASSUMPTIONS && return parse_assumptions(length(f) >= 2 ? f[2] : "")
+        f[1] in (Tag.VERSION, Tag.JULIA) || break
+    end
+    return ()
 end
 
 # ------------------------------------------------------------ the environment

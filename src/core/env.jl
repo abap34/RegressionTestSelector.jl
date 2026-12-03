@@ -6,6 +6,7 @@
 const ENV_MODE = "RTS_MODE"
 const ENV_EXPLAIN = "RTS_EXPLAIN"
 const ENV_SHUFFLE = "RTS_SHUFFLE"
+const ENV_ASSUME = "RTS_ASSUME"
 
 """
     Mode
@@ -48,18 +49,52 @@ which it runs again.
 const SHUFFLE_VALUES = Dict(SHUFFLE_OFF => "off", SHUFFLE_ON => "on")
 
 """
+    Assumption
+
+What a recording may assume about the package, which it cannot check, so
+that a selection runs fewer test items (`ENV_ASSUME`, a list separated by
+commas; none when the variable is not set).  Without it, the selection runs
+every test item that the change may affect when the assumption does not
+hold.
+
+- `ASSUME_WORKLOADS`: a precompile workload of PrecompileTools
+  (`@compile_workload`, `@setup_workload`) leaves nothing behind but
+  compiled code, as PrecompileTools means it to: no test item reads what it
+  computed.  Then what only a workload ran is not code that ran when the
+  package loaded (`loaded_without_workloads`).
+- `ASSUME_DEPENDENTS`: the code of a package that depends on the package
+  under test and that the tests load (`dependents`), which ran when that
+  package was precompiled, computed nothing that a test item reads from the
+  methods of the package under test.  Without it, a change of a method runs
+  every test item when the tests load such a package.
+- `ASSUME_MACROS`: a macro does nothing while it expands but return code (it
+  counts nothing, registers nothing): a top-level statement that calls a
+  macro of any module is classified by its expansion (`lowered`), and one
+  that defines only methods is followed by them.  Without it, such a
+  statement is code that ran when the package loaded, and a change of it
+  runs every test item.
+"""
+@enum Assumption ASSUME_WORKLOADS ASSUME_DEPENDENTS ASSUME_MACROS
+
+# The value of `ENV_ASSUME` that asks for each, and what separates them.
+const ASSUME_VALUES = Dict(ASSUME_WORKLOADS => "workloads", ASSUME_DEPENDENTS => "dependents", ASSUME_MACROS => "macros")
+const ASSUME_SEPARATOR = ','
+
+"""
     EnvVars
 
 What the environment variables ask the process that runs the test items
 (`run_declared`) for: which test items run (`mode`, see `Mode`), whether a
-selection explains itself (`explain`, see `Explain`), and in which order the
-test items run (`shuffle`, see `Shuffle`, with the `seed` of `SHUFFLE_ON`).
+selection explains itself (`explain`, see `Explain`), in which order the
+test items run (`shuffle`, see `Shuffle`, with the `seed` of `SHUFFLE_ON`),
+and what a recording assumes (`assume`, see `Assumption`, sorted).
 """
 @kwdef struct EnvVars
     mode::Mode = MODE_ALL
     explain::Explain = EXPLAIN_OFF
     shuffle::Shuffle = SHUFFLE_OFF
     seed::UInt64 = 0
+    assume::Tuple{Vararg{Assumption}} = ()
 end
 
 # The instance of an enum that `value` asks for, by the value that asks for
@@ -109,8 +144,31 @@ an error that names the values that do.
 function read_env(env::AbstractDict)
     shuffle, seed = parse_shuffle(get(env, ENV_SHUFFLE, ""))
     return EnvVars(; mode=parse_enum(ENV_MODE, MODE_VALUES, MODE_ALL, get(env, ENV_MODE, "")),
-        explain=parse_enum(ENV_EXPLAIN, EXPLAIN_VALUES, EXPLAIN_OFF, get(env, ENV_EXPLAIN, "")), shuffle, seed)
+        explain=parse_enum(ENV_EXPLAIN, EXPLAIN_VALUES, EXPLAIN_OFF, get(env, ENV_EXPLAIN, "")), shuffle, seed,
+        assume=parse_assumptions(get(env, ENV_ASSUME, "")))
 end
+
+"""
+    parse_assumptions(value) -> Tuple{Vararg{Assumption}}
+
+The assumptions that `value`, of `ENV_ASSUME`, asks for, sorted and each
+once; another value is an error that names the ones that ask for something.
+"""
+function parse_assumptions(value::AbstractString)
+    assumptions = Assumption[]
+    for name in split(value, ASSUME_SEPARATOR)
+        name = strip(name)
+        isempty(name) && continue
+        a = enum_of(ASSUME_VALUES, name)
+        a === nothing && error(ENV_ASSUME, " is a list of ", listed(ASSUME_VALUES), " separated by ",
+            repr(ASSUME_SEPARATOR), ", not ", repr(value))
+        push!(assumptions, a)
+    end
+    return Tuple(sort!(unique!(assumptions)))
+end
+
+# The text of `assumptions` as `ENV_ASSUME` takes it.
+assumptions_text(assumptions) = join((ASSUME_VALUES[a] for a in assumptions), ASSUME_SEPARATOR)
 
 """
     env_pairs(vars) -> Vector{Pair{String,String}}
@@ -124,6 +182,7 @@ function env_pairs(v::EnvVars)
     v.mode == MODE_ALL || push!(pairs, ENV_MODE => MODE_VALUES[v.mode])
     v.explain == EXPLAIN_OFF || push!(pairs, ENV_EXPLAIN => EXPLAIN_VALUES[v.explain])
     v.shuffle == SHUFFLE_ON && push!(pairs, ENV_SHUFFLE => string(v.seed))
+    isempty(v.assume) || push!(pairs, ENV_ASSUME => assumptions_text(v.assume))
     return pairs
 end
 

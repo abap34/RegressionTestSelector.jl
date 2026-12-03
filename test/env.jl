@@ -1,6 +1,6 @@
 @testitem "the variables of the test process are read into what they ask for" setup=[Package] begin
     @test R.read_env(Dict{String,String}()) == R.EnvVars()
-    @test R.EnvVars() == R.EnvVars(R.MODE_ALL, R.EXPLAIN_OFF, R.SHUFFLE_OFF, UInt64(0))
+    @test R.EnvVars() == R.EnvVars(R.MODE_ALL, R.EXPLAIN_OFF, R.SHUFFLE_OFF, UInt64(0), ())
     vars = R.read_env(Dict(R.ENV_MODE => R.MODE_VALUES[R.MODE_SELECT], R.ENV_EXPLAIN => R.EXPLAIN_VALUES[R.EXPLAIN_ON],
         R.ENV_SHUFFLE => "42"))
     @test vars == R.EnvVars(; mode=R.MODE_SELECT, explain=R.EXPLAIN_ON, shuffle=R.SHUFFLE_ON, seed=UInt64(42))
@@ -47,6 +47,21 @@ end
     end
     @test R.env_pairs(R.EnvVars(; mode=R.MODE_SELECT, shuffle=R.SHUFFLE_ON, seed=UInt64(7))) ==
           [R.ENV_MODE => R.MODE_VALUES[R.MODE_SELECT], R.ENV_SHUFFLE => "7"]
+    assuming = R.EnvVars(; mode=R.MODE_RECORD, assume=(R.ASSUME_WORKLOADS,))
+    @test R.read_env(Dict(R.env_pairs(assuming))) == assuming
+    @test R.env_pairs(assuming) == [R.ENV_MODE => R.MODE_VALUES[R.MODE_RECORD], R.ENV_ASSUME => R.ASSUME_VALUES[R.ASSUME_WORKLOADS]]
+end
+
+@testitem "the assumptions of a recording, each once, and what they may be" setup=[Package] begin
+    workloads = R.ASSUME_VALUES[R.ASSUME_WORKLOADS]
+    @test R.parse_assumptions("") == ()
+    @test R.parse_assumptions(workloads) == (R.ASSUME_WORKLOADS,)
+    @test R.parse_assumptions(" $workloads , $workloads,") == (R.ASSUME_WORKLOADS,)
+    @test R.read_env(Dict(R.ENV_ASSUME => workloads)).assume == (R.ASSUME_WORKLOADS,)
+    @test R.assumptions_text((R.ASSUME_WORKLOADS,)) == workloads
+    for wrong in ("workload", "all", "$workloads;other")
+        @test_throws "$(R.ENV_ASSUME) is a list of $(R.listed(R.ASSUME_VALUES)) separated by ','" R.parse_assumptions(wrong)
+    end
 end
 
 @testitem "what GitHub Actions tells a step" setup=[Package] begin

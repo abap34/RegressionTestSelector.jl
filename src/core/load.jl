@@ -70,3 +70,115 @@ end
 combined(a::LoadedCode, b::LoadedCode) =
     LoadedCode(sort!(unique!([a.methods; b.methods])), unique!(s -> s.text, [a.signatures; b.signatures]))
 
+"""
+    dependents(t) -> Vector{String}
+
+The names of the loaded packages that depend on the package under test,
+directly or through others of them, sorted.  What their code computed when
+it was precompiled, in another process, left nothing to follow here: a
+constant of one may hold what a method of the package returned then.
+"""
+function dependents(t::Target)
+    root = Base.PkgId(t.root)
+    deps = Dict{Base.PkgId,Set{Base.UUID}}()
+    for (id, mod) in Base.loaded_modules
+        (id == root || id.uuid === nothing || own_module(t, mod)) && continue
+        dir = Base.pkgdir(mod)
+        (dir === nothing || startswith(dir, Sys.STDLIB)) && continue
+        project = joinpath(dir, "Project.toml")
+        isfile(project) || continue
+        listed = get(Base.parsed_toml(project), "deps", Dict{String,Any}())::Dict{String,Any}
+        deps[id] = Set{Base.UUID}(Base.UUID(u::String) for u in values(listed))
+    end
+    found = Set{Base.PkgId}()
+    reached = Set{Base.UUID}([root.uuid])
+    grew = true
+    while grew
+        grew = false
+        for (id, uses) in deps
+            (id in found || isdisjoint(uses, reached)) && continue
+            push!(found, id)
+            push!(reached, id.uuid)
+            grew = true
+        end
+    end
+    return sort!([id.name for id in found])
+end
+
+# PrecompileTools runs the workloads of a package (`@compile_workload`,
+# `@setup_workload`) only while it is precompiled, and not at all when the
+# preference `precompile_workload` of the package is false.
+const PRECOMPILE_TOOLS = Base.UUID("aea7be01-6a6a-4083-8856-8a6e6704d82a")
+const WORKLOAD_PREFERENCE = "precompile_workload"
+
+has_workloads(t::Target) = PRECOMPILE_TOOLS in t.dependencies
+
+# What the other process runs: it loads this package and the package under
+# test, and writes what ran when that loaded (`write_loaded`).
+const LOADED_SCRIPT = """
+    using RegressionTestSelector
+    const R = RegressionTestSelector
+    path, uuid, name = ARGS
+    root = Base.require(Base.PkgId(Base.UUID(uuid), name))
+    t = R.Target(root)
+    R.write_loaded(path, R.loaded_code(t, only(R.attribute(t, [R.load_roots(t)]))))
+    """
+
+"""
+    loaded_without_workloads(t) -> Union{LoadedCode,Nothing}
+
+What ran when the package loaded, but its workloads, which a package that
+uses PrecompileTools runs while it is precompiled: found in another process
+that loads the package precompiled with `precompile_workload` false (a
+precompiled file of its own, which this process does not use).  Nothing when
+that process failed.
+
+A recording uses it only when it assumes `ASSUME_WORKLOADS`: that a
+workload leaves nothing behind but compiled code, as PrecompileTools means
+it to, so that no test item reads what it computed.  Then a change of a
+method that only a workload ran is followed as any other.
+"""
+function loaded_without_workloads(t::Target)
+    project = Base.parsed_toml(joinpath(t.dir, "Project.toml"))
+    name, uuid = project["name"]::String, project["uuid"]::String
+    mktempdir() do dir
+        # An environment that has the package, to which preferences of the
+        # package apply (`Base.get_preferences`), before the others.
+        env = mkpath(joinpath(dir, "env"))
+        write(joinpath(env, "Project.toml"), """
+            [deps]
+            $name = "$uuid"
+
+            [preferences.$name]
+            $WORKLOAD_PREFERENCE = false
+            """)
+        path = joinpath(dir, "loaded.tsv")
+        vars = copy(ENV)
+        delete!(vars, "JULIA_PROJECT")
+        vars["JULIA_LOAD_PATH"] = join([env; Base.load_path()], Sys.iswindows() ? ';' : ':')
+        cmd = setenv(`$(Base.julia_cmd()) --startup-file=no -e $LOADED_SCRIPT $path $uuid $name`, vars)
+        success(pipeline(cmd; stdout=devnull, stderr=devnull)) && isfile(path) || return nothing
+        return read_loaded(path)
+    end
+end
+
+function write_loaded(path::AbstractString, code::LoadedCode)
+    open(path, "w") do io
+        foreach(key -> write_line(io, Tag.METHOD, field(key)), code.methods)
+        foreach(s -> write_line(io, Tag.SIGNATURE, Int(s.kind), field(s.callee), field(s.text)), code.signatures)
+    end
+    return path
+end
+
+function read_loaded(path::AbstractString)
+    methods, signatures = String[], RecordedSignature[]
+    for line in eachline(path)
+        f = split(line, '\t')
+        if f[1] == Tag.METHOD
+            push!(methods, unfield(f[2]))
+        elseif f[1] == Tag.SIGNATURE
+            push!(signatures, RecordedSignature(CalleeKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4])))
+        end
+    end
+    return LoadedCode(methods, signatures)
+end

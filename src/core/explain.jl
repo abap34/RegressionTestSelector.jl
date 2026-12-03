@@ -497,6 +497,8 @@ selection does not follow, why every test item runs.
 """
 function explain(io::IO, trace::Trace, t::Target, items::Vector{Item}, changes::Changes, s::Selection)
     layout = Layout(trace)
+    isempty(trace.assume) ||
+        print_row(io, layout, "assumed", string(assumptions_text(trace.assume), " (", ENV_ASSUME, " of the recording)"))
     heading(io, "What changed since the recording")
     changes.reason === nothing || return print_unfollowed(io, layout, changes.reason, items)
     notes = Notes(trace, t, changes)

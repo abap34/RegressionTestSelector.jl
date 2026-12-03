@@ -11,10 +11,10 @@ the selector depends on this module.
 """
 module CLI
 
-using ..RegressionTestSelector: BRANCH_REF, EnvVars, FILES_FILE, GitHubVars, IgnoredPaths, MODE_RECORD, MODE_SELECT,
+using ..RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, GitHubVars, IgnoredPaths, MODE_RECORD, MODE_SELECT,
     PUSH_EVENT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN, REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE,
-    TRACE_VERSION, Tag, changed_file, env_pairs, ignored, read_digests, read_github, recording_file, sha256,
-    trace_version, unfield, unfollowed_files, write_digests
+    TRACE_VERSION, Tag, assumptions_text, changed_file, env_pairs, ignored, parse_assumptions, read_digests,
+    read_github, recording_file, sha256, trace_assumptions, trace_version, unfield, unfollowed_files, write_digests
 
 # The commands and their options, as they are written on the command line.
 const COMMAND = "ci"
@@ -22,6 +22,7 @@ const PREFIX_COMMAND = "prefix"
 const IGNORE = "--ignore"                   # may be given more than once
 const RECORD = "--record"
 const DEFAULT_BRANCH = "--default-branch"
+const ASSUME = "--assume"
 const KEY = "--key"
 
 # When a job records every test item, whatever the recording it finds.
@@ -33,6 +34,7 @@ const RECORD_POLICIES = (RECORD_AUTO, RECORD_ALWAYS, RECORD_NEVER)
 const USAGE = """
     usage: julia -m RegressionTestSelector.CLI $COMMAND <package directory>
                [$RECORD=$(join(RECORD_POLICIES, '|'))] [$DEFAULT_BRANCH=<branch>] [$IGNORE=<pattern>]...
+               [$ASSUME=<assumption>,...]
            julia -m RegressionTestSelector.CLI $PREFIX_COMMAND $KEY=<key>
 
     $COMMAND tests the package.  With a recording in the directory
@@ -48,7 +50,10 @@ const USAGE = """
     a change of any other file runs every test item, but of the Julia files
     under src, ext and test and of the files of the environments, which the
     tests follow.  The exit code is 0 when no test fails, 2 for a wrong
-    command.
+    command.  $ASSUME lets a recording assume what it cannot check, so that
+    selections run fewer test items: $(join(sort!(collect(values(ASSUME_VALUES))), ", ")) (see the
+    documentation of `RegressionTestSelector.Assumption`).  A recording that
+    assumed something that the job does not records again.
 
     $PREFIX_COMMAND writes the prefix of the keys under which a job of GitHub
     Actions keeps its recordings, for the jobs that test the package as
@@ -66,6 +71,8 @@ struct JobOptions
     record::String
     default_branch::String
     ignore::Vector{String}
+    # What a recording assumes (`Assumption`).
+    assume::Tuple{Vararg{Assumption}}
 end
 
 usage_error(problem::String) = throw(ArgumentError(string(problem, "\n\n", USAGE)))
@@ -85,7 +92,7 @@ function JobOptions(args::Vector{String})
         if name == IGNORE
             isempty(value) && usage_error("$IGNORE needs a pattern")
             push!(ignore, value)
-        elseif name in (RECORD, DEFAULT_BRANCH)
+        elseif name in (RECORD, DEFAULT_BRANCH, ASSUME)
             haskey(values, name) && usage_error("$name is given twice")
             values[name] = value
         else
@@ -95,7 +102,13 @@ function JobOptions(args::Vector{String})
     length(positional) == 1 || usage_error("give one package directory")
     record = get(values, RECORD, RECORD_AUTO)
     record in RECORD_POLICIES || usage_error("$RECORD is one of $(join(RECORD_POLICIES, ", "))")
-    return JobOptions(abspath(only(positional)), record, get(values, DEFAULT_BRANCH, ""), ignore)
+    assume = try
+        parse_assumptions(get(values, ASSUME, ""))
+    catch err
+        err isa ErrorException ? usage_error("$ASSUME is a list of $(join(sort!(collect(Base.values(ASSUME_VALUES))), ", "))") :
+            rethrow()
+    end
+    return JobOptions(abspath(only(positional)), record, get(values, DEFAULT_BRANCH, ""), ignore, assume)
 end
 
 """
@@ -148,6 +161,8 @@ function record_reason(o::JobOptions, now::Dict{String,String}, ignore::IgnoredP
     version = trace_version(trace)
     version === nothing && return "no recording"
     version == TRACE_VERSION || return "the recording is of version $version, not $TRACE_VERSION"
+    assumed = filter(a -> !(a in o.assume), trace_assumptions(trace))
+    isempty(assumed) || return "the recording assumes $(assumptions_text(assumed)), which this job does not"
     files = recording_file(o.pkgdir, FILES_FILE)
     isfile(files) || return "the recording has no list of files"
     changed = changed_file(filter(((path, _),) -> !ignored(path, ignore), read_digests(files)), now)
@@ -224,7 +239,7 @@ function test_job(o::JobOptions; julia::Cmd=Base.julia_cmd(), github::GitHubVars
     if reason !== nothing
         rm(trace; force=true)
         rm(files; force=true)
-        passed = run_tests(julia, o.pkgdir, EnvVars(; mode=MODE_RECORD))
+        passed = run_tests(julia, o.pkgdir, EnvVars(; mode=MODE_RECORD, assume=o.assume))
         updated = isfile(trace)
         updated && write_digests(files, now)
         items = updated ? count_items(trace) : nothing

@@ -24,6 +24,15 @@ inputs:
       any other file runs every test item, but of the Julia files of src, ext
       and test and of the files of the environments, which the tests follow.
     default: ""
+  assume:
+    description: >
+      What a recording may assume, so that selections run fewer test items,
+      separated by commas: "workloads" (a precompile workload of
+      PrecompileTools leaves nothing behind but compiled code), "dependents"
+      (a package that depends on the package under test computed nothing
+      from its methods while it was precompiled), "macros" (a macro does
+      nothing while it expands but return code).  Empty: assume nothing.
+    default: ""
   key:
     description: Distinguishes the recordings of jobs that test the package differently.
     default: default
@@ -63,6 +72,7 @@ runs:
         RTS_PROJECT: ${{ inputs.project }}
         RTS_RECORD: ${{ inputs.record }}
         RTS_IGNORE: ${{ inputs.ignore }}
+        RTS_ASSUME_INPUT: ${{ inputs.assume }}
         # Empty in the event of a scheduled run, which records anyway.
         RTS_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
@@ -71,7 +81,7 @@ runs:
           if [ -n "$pattern" ]; then flags+=(--ignore="$pattern"); fi
         done <<< "$RTS_IGNORE"
         julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI ci "$RTS_PROJECT" \
-          --record="$RTS_RECORD" --default-branch="$RTS_DEFAULT_BRANCH" "${flags[@]}"
+          --record="$RTS_RECORD" --default-branch="$RTS_DEFAULT_BRANCH" --assume="$RTS_ASSUME_INPUT" "${flags[@]}"
     # Also the recording of a run with failing test items: they run again until they pass.
     - if: always() && steps.test.outputs.updated == 'true'
       uses: actions/cache/save@v4
