@@ -67,17 +67,20 @@ end
 
 Take every involved entry of the dispatch cache that is valid in some world,
 and retire it.  An entry of types of other modules alone cannot lead to a
-method of the package without type piracy, which is not followed.
+method of the package without type piracy, which is not followed.  An entry
+of a call that takes a module (`mentions_module`), but of this package, is
+taken too: what it reaches may ask what the module holds (`table_query`).
 """
 function take_dispatched!(t::Target)
     taken = Dispatched()
     each_entry(Core.methodtable.cache) do entry
         entry.max_world == NO_WORLD && return
-        involved(t, entry.sig) || return
         mi = entry.func
+        is_involved = involved(t, entry.sig)
+        is_involved || (mentions_module(entry.sig) && !own_code(mi)) || return
         if mi isa Core.MethodInstance
             push!(taken.instances, mi)
-            entry.sig === mi.specTypes || push!(taken.signatures, entry.sig)
+            is_involved && entry.sig !== mi.specTypes && push!(taken.signatures, entry.sig)
         end
         setfield!(entry, :max_world, NO_WORLD, :release)
         return

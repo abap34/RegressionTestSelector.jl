@@ -14,6 +14,8 @@ struct Target
     dependency_modules::IdDict{Module,Bool}
     own_methods::IdDict{Method,Bool}
     involved::IdDict{Any,Bool}
+    # What each method that is not of the package asks of the method tables (`table_query`).
+    table_queries::IdDict{Method,Union{Nothing,String}}
     # The loaded modules of the package, found once (`own_modules(t)`).
     modules::Vector{Module}
 end
@@ -25,7 +27,7 @@ function Target(root::Module)
     project = Base.parsed_toml(joinpath(dir, "Project.toml"))
     deps = get(project, "deps", Dict{String,Any}())::Dict{String,Any}
     return Target(root, dir, Set{Base.UUID}(Base.UUID(u::String) for u in values(deps)), IdDict{Module,Bool}(),
-        IdDict{Module,Bool}(), IdDict{Method,Bool}(), IdDict{Any,Bool}(), Module[])
+        IdDict{Module,Bool}(), IdDict{Method,Bool}(), IdDict{Any,Bool}(), IdDict{Method,Union{Nothing,String}}(), Module[])
 end
 
 """
@@ -191,6 +193,15 @@ a package that it depends on directly, or of the tests, anywhere in it.
 involved(t::Target, @nospecialize(T)) = any_datatype(D -> memo!(D -> involved_datatype(t, D), t.involved, D), T)
 
 involved_datatype(t::Target, D::DataType) = owned(t, D.name.module) || any(p -> involved(t, p), D.parameters)
+
+"""
+    mentions_module(T) -> Bool
+
+Whether `Module` is a part of the type `T`, anywhere: a call that takes a
+module, which may ask what the module holds (`names(M)`, a test of the
+ambiguities of `M`) without naming a type of the package.
+"""
+mentions_module(@nospecialize(T)) = any_datatype(D -> D === Module || any(mentions_module, D.parameters), T)
 
 """
     mentions(T, names) -> Bool

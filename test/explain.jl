@@ -9,28 +9,28 @@
             item.setup, R.located_text(item.code))
     const TRACE = R.Trace("1.15", String[], R.Definition[], R.Binding[],
         [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3, String[]),
-            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4, String[])], Int[],
+            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4, String[])], Int[], Int[],
         [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict{Symbol,String}(),
         [recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]),
             recorded_item(items[2], R.Outcome(1, 0, 0, 0, 0.25), [2], Int[])],
-        Pair{String,Float64}[])
+        Pair{String,Float64}[], (), String[], Pair{String,String}[])
     # What a change of the method 1 does; P is not loaded here, so that
     # method is gone.
     const CHANGED = R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set([1]), Pair{String,Method}[]), Set{Int}(),
-        R.Touched(), String[], nothing)
+        R.Touched(), String[], nothing, Pair{String,Vector{String}}[], String[], String[], false)
     lines_of(f, args...) = split(sprint(f, args...), '\n')
     # A test item "t" whose run reached f, whose code leads to g, and to h
     # past three nodes of other modules; it called f, and `sum` with g.
     const TREE = R.Trace("1.15", String[], R.Definition[], R.Binding[],
         [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3, String[]),
             R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4, String[]),
-            R.RecordedMethod("Tuple{typeof(P.h), Core.Any}", "d3", "/p/src/P.jl", 5, String[])], Int[],
+            R.RecordedMethod("Tuple{typeof(P.h), Core.Any}", "d3", "/p/src/P.jl", 5, String[])], Int[], Int[],
         [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}"),
             R.RecordedSignature(R.FUNCTION, "typeof(Base.sum)", "Tuple{typeof(Base.sum), typeof(P.g), Core.Array{P.T, 1}}")],
         Dict{Symbol,String}(),
         [recorded_item(R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1)),
             R.Outcome(1, 0, 0, 0, 0.5), [1, 2, 3], [1, 2]; parents=[0, 1, 1], through=[0, 0, 3])],
-        Pair{String,Float64}[])
+        Pair{String,Float64}[], (), String[], Pair{String,String}[])
 end
 
 @testitem "a signature written as a call" setup=[Package] begin
@@ -105,10 +105,10 @@ end
     @test !any(l -> occursin(R.MARK, l), lines)
     # A test item that failed or errored, and the count of them.
     failing = R.Trace(TRACE.julia, TRACE.environment, TRACE.definitions, TRACE.bindings, TRACE.methods, TRACE.loaded,
-        TRACE.signatures, TRACE.snippets,
+        TRACE.loaded_calls, TRACE.signatures, TRACE.snippets,
         [TRACE.items[1], recorded_item(items[2], R.Outcome(1, 1, 0, 0, 0.25), [2], Int[]),
             recorded_item(R.Item("c", "/p/test/runtests.jl", 9, Symbol[], false, :(@test h())), R.Outcome(0, 0, 1, 0, 0.125),
-                Int[], Int[])], TRACE.timing)
+                Int[], Int[])], TRACE.timing, TRACE.assume, TRACE.dependents, TRACE.extensions)
     lines = lines_of(show, MIME"text/plain"(), failing)
     @test lines[1] == "A recording of 3 test items, by Julia 1.15  ✓ 1 passed  ✗ 2 failed"
     @test lines[5] == "  ✗ b  test/runtests.jl:5  1 passed, 1 failed in 0.25 s"
@@ -143,7 +143,7 @@ end
     item = R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1))
     # h is gone; a call of `sum` names a changed type.
     changes = R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set([3]), Pair{String,Method}[]), Set{Int}(),
-        R.Touched(Set{Int}(), Set([2]), nothing), String[], nothing)
+        R.Touched(Set{Int}(), Set([2]), nothing), String[], nothing, Pair{String,Vector{String}}[], String[], String[], false)
     notes = R.Notes(TREE, t, changes)
     hot = Set{Int}()
     R.leading_to_changes!(hot, R.MethodTree(TREE.items[1]), notes)
@@ -213,9 +213,9 @@ end
           [(text="its setup", note="changed from [] to [S]")]
     # A snippet that it names in both changed.
     with_snippet = R.Trace(TRACE.julia, TRACE.environment, TRACE.definitions, TRACE.bindings, TRACE.methods,
-        TRACE.loaded, TRACE.signatures, Dict(:S => "x = 1"),
+        TRACE.loaded, TRACE.loaded_calls, TRACE.signatures, Dict(:S => "x = 1"),
         [R.RecordedItem("a", r.file, r.line, false, r.outcome, r.methods, r.parents, r.through, r.signatures, [:S],
-            r.body)], TRACE.timing)
+            r.body)], TRACE.timing, TRACE.assume, TRACE.dependents, TRACE.extensions)
     r = with_snippet.items[1]
     @test rows(item(setup=[:S]); snippets=Dict(:S => "x = 2"), trace=with_snippet) ==
           [(text="the snippet S", note="changed")]
@@ -223,7 +223,7 @@ end
     # The names in its code that a change reaches.
     r = TRACE.items[1]
     names_f = R.Changes(nothing, R.TypeChanges(), CHANGED.methods, Set{Int}(), R.Touched(Set{Int}(), Set{Int}(),
-        R.names_pattern(["f", "T"], false)), ["x"], R.names_pattern(["x"], false))
+        R.names_pattern(["f", "T"], false)), ["x"], R.names_pattern(["x"], false), Pair{String,Vector{String}}[], String[], String[], false)
     @test rows(item(); c=names_f) ==
           [(text="names f", note="which a changed type reaches"), (text="names x", note="whose export changed")]
 end

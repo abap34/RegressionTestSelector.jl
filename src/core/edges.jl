@@ -201,6 +201,8 @@ struct Uses
     # By identity: comparing types for equality would ask the subtyping
     # algorithm, which is most of the time of a recording.
     signatures::Base.IdSet{Any}
+    # What the code that it reaches asks of the method tables (`table_query`).
+    queries::Vector{String}
 end
 
 # Whether a node of the graph (a method instance, a method, or the module
@@ -311,7 +313,91 @@ function uses(g::EdgeGraph, d::Dispatched)
     for sig in d.signatures
         involved(g.target, sig) && push!(signatures, sig)
     end
-    return Uses(reached_methods(g, order), signatures)
+    queries = Set{String}()
+    parent = Dict(order)
+    # What the roots reach without lowering code (`reached_avoiding`), and
+    # without printing names either, when it is needed.
+    plain = nothing
+    unprinted = nothing
+    for (i, _) in order
+        m = graph_method(g.nodes[i])
+        m isa Method && !own_method(g.target, m) || continue
+        q = table_query(g.target, m)
+        q === nothing && continue
+        # Evaluating `using M`, and lowering the code that a generator
+        # returns, ask for names themselves, in Base: what `using` imports is
+        # followed by the names that the code names (`Changes.exports`), and a
+        # call of `names(M)` in the code is named (`named_queries`).  A
+        # question about names counts when other code asked it.
+        query_class(q) == MODULE_NAMES && !through_other_code(g, parent, i) && continue
+        plain === nothing && (plain = reached_avoiding(j -> is_lowering(g, j), g, order))
+        i in plain || continue
+        if query_class(q) == MODULE_NAMES
+            # `show` asks whether a name that it prints is visible, to
+            # qualify it or not, and which type alias names a type.
+            unprinted === nothing && (unprinted = reached_avoiding(j -> is_lowering(g, j) || is_printing(g, j), g, order))
+            i in unprinted || (q = with_class(q, PRINTED_NAMES))
+        end
+        push!(queries, q)
+    end
+    return Uses(reached_methods(g, order), signatures, sort!(collect(queries)))
+end
+
+# The modules that lower code.  When a generated function is first called
+# for some types, Julia lowers the code that its generator returns, and
+# lowering asks the method tables for the methods of the macros in it: that
+# is not what the test item asks (a macro of the package that it expands is
+# dispatched).
+const LOWERING_MODULES = (Base.JuliaLowering, Base.JuliaSyntax)
+
+function is_lowering(g::EdgeGraph, i::Int)
+    m = graph_method(g.nodes[i])
+    m isa Method || return false
+    mod = m.module
+    while true
+        mod in LOWERING_MODULES && return true
+        parentmodule(mod) === mod && return false
+        mod = parentmodule(mod)
+    end
+end
+
+# The methods with which `show` asks of the names of modules what it prints:
+# whether a name is visible, which type alias names a type, whether the
+# function of a signature or an undefined name is exported.
+const PRINTING_METHODS = ((Base, :isvisible), (Base, :make_typealias), (Base, :make_typealiases),
+    (Base, :show_signature_function), (Base, :_UndefVarError_warnfor))
+
+function is_printing(g::EdgeGraph, i::Int)
+    m = graph_method(g.nodes[i])
+    return m isa Method && (m.module, m.name) in PRINTING_METHODS
+end
+
+# The nodes that the roots of `order` (`closure`) reach over the edges
+# without passing through a node that `avoid` says (`is_lowering`).
+function reached_avoiding(avoid, g::EdgeGraph, order::Vector{Pair{Int,Int}})
+    queue = Int[j for (j, from) in order if from == 0 && !avoid(j)]
+    seen = Set{Int}(queue)
+    k = 0
+    while k < length(queue)
+        k += 1
+        for n in g.out[queue[k]]
+            (n in seen || avoid(n)) && continue
+            push!(seen, n)
+            push!(queue, n)
+        end
+    end
+    return seen
+end
+
+# Whether the path over the edges from a root to the node `i` (`parent`, 0
+# for a root) passes through code that is not of Base or Core.
+function through_other_code(g::EdgeGraph, parent::Dict{Int,Int}, i::Int)
+    while i != 0
+        m = graph_method(g.nodes[i])
+        m isa Method && !(Base.moduleroot(m.module) in (Base, Core)) && return true
+        i = parent[i]
+    end
+    return false
 end
 
 """

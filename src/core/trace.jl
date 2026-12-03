@@ -59,7 +59,9 @@ without line numbers).  For each of its methods, how the edges first
 reached it (`Reached`): from the method `parents[k]` (0: from the code of
 the test item, or from what its run dispatched), past `through[k]` nodes of
 the graph of edges in other modules (specializations, not methods: two of
-one method count twice).
+one method count twice).  `queries` is what it asks of the method tables or
+the names of modules, which its dispatch does not show (`table_query`,
+`named_queries`).
 """
 struct RecordedItem
     name::String
@@ -73,7 +75,12 @@ struct RecordedItem
     signatures::Vector{Int}
     setup::Vector{Symbol}
     body::String
+    queries::Vector{String}
 end
+
+# A test item that asks nothing of the method tables.
+RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signatures, setup, body) =
+    RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signatures, setup, body, String[])
 
 """
     Trace
@@ -154,7 +161,7 @@ function write_trace(path::AbstractString, t::Trace)
             o = i.outcome
             write_line(io, Tag.ITEM, field(i.name), field(i.file), i.line, i.noskip, o.passes, o.fails, o.errors,
                 o.broken, o.seconds, ids(i.methods), ids(i.signatures), field(list(i.setup)), field(i.body),
-                ids(i.parents), ids(i.through))
+                ids(i.parents), ids(i.through), field(list(i.queries)))
         end
         foreach(((phase, seconds),) -> write_line(io, Tag.TIMING, field(phase), seconds), t.timing)
     end
@@ -210,7 +217,7 @@ function read_trace(path::AbstractString)
             outcome = Outcome(parse(Int, f[6]), parse(Int, f[7]), parse(Int, f[8]), parse(Int, f[9]), parse(Float64, f[10]))
             push!(items, RecordedItem(unfield(f[2]), unfield(f[3]), parse(Int, f[4]), parse(Bool, f[5]), outcome,
                 read_ids(f[11]), read_ids(f[15]), read_ids(f[16]), read_ids(f[12]), Symbol.(read_list(unfield(f[13]))),
-                unfield(f[14])))
+                unfield(f[14]), read_list(unfield(f[17]))))
         elseif tag == Tag.TIMING
             push!(timing, unfield(f[2]) => parse(Float64, f[3]))
         else

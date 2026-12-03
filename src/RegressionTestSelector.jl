@@ -41,6 +41,7 @@ include("core/package.jl")
 include("core/texts.jl")
 include("core/cache.jl")
 include("core/generated.jl")
+include("core/queries.jl")
 include("core/edges.jl")
 
 # Recordings, what changed since one, and why a selection runs what it runs.

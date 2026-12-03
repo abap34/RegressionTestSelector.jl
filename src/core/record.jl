@@ -58,6 +58,7 @@ function Recorder(t::Target, assume::Tuple{Vararg{Assumption}}=())
     digests = IdDict{Method,String}(m => method_digest(names, m) for m in own)
     # What reading the sources and digesting the methods dispatched is neither.
     take_dispatched!(t)
+    take_invoked!(own)
     return Recorder(t, assume, environment(t), definitions, meanings, called, compiled, own, digests, Dispatched[],
         Ref(0.0))
 end
@@ -67,7 +68,9 @@ end
 # not involved: nothing needs to be taken when the next one begins.
 function end_item!(r::Recorder)
     started = time()
-    push!(r.dispatched, take_dispatched!(r.target))
+    d = take_dispatched!(r.target)
+    append!(d.instances, take_invoked!(r.own))
+    push!(r.dispatched, d)
     r.walking[] += time() - started
     return nothing
 end
@@ -105,12 +108,16 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     snippets, bodies = timed(() -> (snippet_texts(items), [located_text(item.code) for item in items]),
         "reading the code of the test items")
     recorded_items = RecordedItem[]
-    for (item, outcome, u, s, body) in zip(items, outcomes, uses, sigs, bodies)
+    queries = timed("finding what the test items ask of the method tables") do
+        [sort!(unique!(String[u.queries; named_queries(item.code);
+            (named_queries(snippets[name]) for name in item.setup if haskey(snippets, name))...])) for (item, u) in zip(items, uses)]
+    end
+    for (item, outcome, u, s, body, q) in zip(items, outcomes, uses, sigs, bodies, queries)
         # The methods by id, each with how the edges first reached it.
         reached = sort!([id[m] => r for (m, r) in u.methods if haskey(id, m)]; by=first)
         parents = Int[r.from === nothing ? 0 : get(id, r.from, 0) for (_, r) in reached]
         push!(recorded_items, RecordedItem(item.name, item.file, item.line, item.noskip, outcome, first.(reached),
-            parents, Int[r.through for (_, r) in reached], s, item.setup, body))
+            parents, Int[r.through for (_, r) in reached], s, item.setup, body, q))
     end
     loaded = timed("finding what ran when the package loaded") do
         # Assuming workloads, the compiled code is what loading the package

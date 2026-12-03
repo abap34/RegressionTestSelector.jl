@@ -4,15 +4,15 @@
     recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip,
         R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], "@test f(x) == 1")
     trace_with(r) = R.Trace("", String[], R.Definition[], R.Binding[],
-        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"])], Int[],
+        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"])], Int[], Int[],
         [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict(:S => "x = 1"),
-        r === nothing ? R.RecordedItem[] : [r], Pair{String,Float64}[])
+        r === nothing ? R.RecordedItem[] : [r], Pair{String,Float64}[], (), String[], Pair{String,String}[])
     test_item(; noskip=false) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block))
     code = R.item_code(Dict(:S => "x = 1"), [:S], "@test f(x) == 1")
     changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=nothing,
         exports=nothing) =
         R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
-            R.Touched(Set(touched_methods), Set(touched_signatures), types), String[], exports)
+            R.Touched(Set(touched_methods), Set(touched_signatures), types), String[], exports, Pair{String,Vector{String}}[], String[], String[], false)
     why(c; r=recorded(), item=test_item(), code=code) = R.why_runs(trace_with(r), r, item, code, c)
 end
 
@@ -46,9 +46,9 @@ end
     @test startswith(why(changes(changed=[1])), "uses a changed method: P.f(::P.T) (src/P.jl:3)")
     @test why(changes(changed=[2])) == ""       # a method that it did not use
     @test why(changes(reached=[1])) == "its calls may reach an added method"
-    @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type: P.f(::P.T)"
+    @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type or constant: P.f(::P.T)"
     @test why(changes(touched_signatures=[1])) == "its calls involve a changed type"
-    @test why(changes(types=R.names_pattern(["f"], false))) == "its code names a name that a changed type reaches"
+    @test why(changes(types=R.names_pattern(["f"], false))) == "its code names a name that a changed type or constant reaches"
     @test why(changes(types=R.names_pattern(["g"], false))) == ""
     @test why(changes(exports=R.names_pattern(["f"], false))) == "its code names a name whose export changed"
     # The first reason is given.
@@ -82,4 +82,45 @@ end
         @test [(R.unfield(l[2]), l[3], R.unfield(l[4])) for l in lines[2:end]] ==
               [("a\tb", R.REPORT_RUN, "its code changed"), ("c", R.REPORT_SKIP, "")]
     end
+end
+
+@testitem "no method of the package takes a call of a function of the code of the tests" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    reader = R.TypeReader(R.Names(t))
+    m = which(R.read_trace, (String,))
+    key = R.method_key(R.Names(t), m)
+    for callee in ("Main.anonymous.var\"#1#2\"", "Main.var\"@testitem a\".var\"#3#4\"", "typeof(Main.helper)")
+        call = R.RecordedSignature(R.FUNCTION, callee, "Tuple{$callee, Core.String}")
+        @test !R.may_reach(reader, m, key, call)
+    end
+    own = R.RecordedSignature(R.FUNCTION, "typeof(RegressionTestSelector.read_trace)",
+        "Tuple{typeof(RegressionTestSelector.read_trace), Core.String}")
+    @test R.may_reach(reader, m, key, own)
+    # A callee that cannot be read does not exist here: a function of the
+    # package is not it.  A method of an abstract callee may be its method,
+    # and the arguments decide.
+    closure = "Main.anonymous.var\"#1#2\""
+    closure_call(arguments) = R.RecordedSignature(R.OTHER_CALLEE, closure, "Tuple{$closure, $arguments}")
+    @test !R.may_reach(reader, m, key, closure_call("Core.String"))
+    holder = Module(:Holder)
+    Core.eval(holder, :(abstract type Callable end))
+    Core.eval(holder, :(struct Concrete <: Callable end))
+    Core.eval(holder, :((c::Callable)(x::String) = 1))
+    callable = Base.invokelatest(() -> which(getglobal(holder, :Concrete)(), (String,)))
+    for (arguments, reaches) in (("Core.Module, Core.Float64", false), ("Core.String", true))
+        @test R.may_reach(reader, callable, "callable", closure_call(arguments)) == reaches
+    end
+end
+
+@testitem "a recorded method of an extension is known by its file, else by the names in its key" setup=[Package] begin
+    method(key, file) = R.RecordedMethod(key, "digest", file, 1, String[])
+    names = ["PkgMakieExt", "PkgRandomExt"]
+    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl"), names) == "PkgMakieExt"
+    # A macro of another package wrote it there, with the file of that package.
+    @test R.extension_of(method("kwcall(::NamedTuple, ::typeof(PkgMakieExt.plot), ::Vararg{Any})", "/d/Makie/src/recipes.jl"), names) == "PkgMakieExt"
+    @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl"), names) === nothing
+    # Or by its module: a method whose key names functions of others alone.
+    scalar_rule = R.RecordedMethod("ChainRulesCore.derivatives_given_output(::Any, ::typeof(Pkg.f), ::Number)", "digest",
+        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, String[], "PkgRandomExt")
+    @test R.extension_of(scalar_rule, names) == "PkgRandomExt"
 end
