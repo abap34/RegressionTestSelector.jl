@@ -65,10 +65,11 @@ function run_item(item::Item, package::Module)
         failed_setup = evaluate_setup(m, item)
         body = failed_setup === nothing ? item.code : :(throw($failed_setup))
         # A test set inside another one is of the type of that one, unless it
-        # says its type: the counts are those of `DefaultTestSet`.
-        Core.eval(m, :(Test.@testset Test.DefaultTestSet $(item.name) begin
-            $body
-        end))
+        # says its type: the counts are those of `DefaultTestSet`.  `Test` is
+        # the module itself, not its name in `m`, which the package or the
+        # snippets may make mean another (`using Graphs.Test`).
+        Core.eval(m, Expr(:macrocall, GlobalRef(Test, Symbol("@testset")), LineNumberNode(0, Symbol(item.file)),
+            Expr(:., Test, QuoteNode(:DefaultTestSet)), item.name, Expr(:block, body)))
     finally
         copy!(rng, saved)
     end

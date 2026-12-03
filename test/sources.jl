@@ -28,7 +28,8 @@ end
     @test k("const C = 1") == R.OTHER_KIND
     @test k("global g = 1") == R.OTHER_KIND
     @test k("include(\"other.jl\")") == R.OTHER_KIND
-    @test k("macro m(x)\n    x\nend") == R.OTHER_KIND
+    # A macro is a method, followed by its code (`macro_reason`).
+    @test isempty(kinds("macro m(x)\n    x\nend"))
     @test k("for T in (:A, :B)\n    @eval f(::Val{\$T}) = 1\nend") == R.OTHER_KIND
     @test k("__init__() = nothing; push!(LOAD_PATH, \"x\")") == R.OTHER_KIND
     # The name of a type, and none of the others.
@@ -73,13 +74,29 @@ end
     # package.
     for code in ("@static if true\n    f(x) = 1\nend", "Base.@assume_effects :foldable f(x::Int) = 1",
         "function declared end", "f(x) = (y -> y + x)(1)", "f(x::Vector{<:Real}) = 1", "f(x; k=1) = k",
-        "f(::Val{1}) = 1")
+        "f(::Val{1}) = 1", "macro m(x)\n    x\nend", "macro q(x)\n    :(@m \$x)\nend")
         @test isempty(definitions(code))
     end
+    # An `if` whose condition compares versions, asks the system or whether a
+    # name is defined, and whose branches only define methods: which ones it
+    # defined is in their digests.
+    for code in ("if VERSION >= v\"1.8\"\n    f(x) = 1\nelse\n    f(x) = 2\nend",
+        "if isdefined(Base, :foo) && !Sys.iswindows()\n    f(x) = 1\nelseif VERSION < v\"1.9\"\n    f(x) = 2\nend")
+        @test isempty(definitions(code))
+    end
+    # Where a docstring may attach in the expansion of a macro runs nothing.
+    @test R.statement_role(Meta.lower(pkg, :(f(x) = 1)).args[1], pkg, Expr(:meta, :doc), false) == R.BUILDS_METHOD
+    # A macro of `Base` that returns statements of their own: each is
+    # classified, `@deprecate` an `export` and a method.
+    @test [(d.kind, d.text) for d in definitions("Base.@deprecate old(x) new(x)")] == [(R.EXPORT_KIND, "export old")]
+    @test isempty(definitions("Base.@deprecate old(x) new(x) false"))
+    # One that passes the module of the call is classified as well.
+    @test [d.kind for d in definitions("Base.@deprecate_binding Old signature_type")] ==
+          [R.EXPORT_KIND, R.OTHER_KIND, R.OTHER_KIND, R.OTHER_KIND]
     # Code that runs while the package loads, also where it builds a signature
     # or around a method: an `other` definition.
     for code in ("f(x::signature_type()) = 1", "if rand() < 2\n    f() = 1\nend", "@pass const c = 1",
-        "macro m(x)\n    x\nend", "const f = x -> 1", "global y", "for T in (:A, :B)\n    @eval f(::Val{\$T}) = 1\nend")
+        "if VERSION >= v\"1.8\"\n    const d = 1\nend", "const f = x -> 1", "global y", "for T in (:A, :B)\n    @eval f(::Val{\$T}) = 1\nend")
         @test [d.kind for d in definitions(code)] == [R.OTHER_KIND]
     end
     # A macro of the package is not expanded, also where it would return a
@@ -89,6 +106,11 @@ end
         @test [d.kind for d in definitions(code)] == [R.OTHER_KIND]
     end
     @test pkg.EXPANSIONS[] == 0
+    # Assumed (`ASSUME_MACROS`), a macro of the package is expanded, and a
+    # statement whose expansion defines only methods is no definition.
+    assumed(code) = R.collect!(R.Sources(; macros=true), "f.jl", R.Scope(pkg, ""), Meta.parseall(code)).definitions
+    @test isempty(assumed("@pass g(x) = x")) && isempty(assumed("@twice h"))
+    @test [d.kind for d in assumed("@pass const c = 1")] == [R.OTHER_KIND]
     # A statement whose module is not known is classified as it is written.
     unknown(code) = R.collect!(R.Sources(), "f.jl", R.Scope(nothing, ""), Meta.parseall(code)).definitions
     @test isempty(unknown("f(x) = 1")) && isempty(unknown("@inline f(x) = 1"))
@@ -147,6 +169,13 @@ end
     @test text("@kwdef struct K\n    a::Int = 1\nend") != text("@kwdef struct K\n    a::Int = 2\nend")
 end
 
+@testitem "a string before the last statement of a block is left out as a docstring" setup=[Package, Definitions] begin
+    loop(doc) = "for T in (:A, :B)\n    @eval begin\n        \"\"\"\n        \$(\$T) $doc\n        \"\"\"\n        # a comment\n        f(::\$T) = 1\n        \"last\"\n    end\nend"
+    texts(doc) = [d.text for d in definitions(loop(doc)).definitions]
+    @test texts("one") == texts("two")
+    @test occursin("last", only(texts("one")))
+end
+
 @testitem "docstrings are left out, also inside a definition" setup=[Package, Definitions] begin
     @test isempty(definitions("\"doc\"\nf").definitions)
     @test isempty(definitions("@doc \"doc\" f").definitions)
@@ -200,11 +229,25 @@ end
     other(code) = [d.text for d in definitions(code).definitions if d.kind == R.OTHER_KIND]
     @test other("if (global choice = 1; true)\n    using Base: sqrt\nend") !=
           other("if (global choice = 2; true)\n    using Base: sqrt\nend")
-    # `@static if` too.
-    @test [d.kind for d in definitions("@static if Sys.isapple()\n    using Base: tan\nend").definitions] ==
-          [R.IMPORT_KIND, R.OTHER_KIND]
     # A branch that does more than importing makes the whole block code that runs.
-    @test only(kinds("if true\n    using Base: sqrt\n    f() = 1\nend"))[1] == R.OTHER_KIND
+    @test only(kinds("if true\n    using Base: sqrt\n    x = 1\nend"))[1] == R.OTHER_KIND
+    # Conditions that compare versions, ask the system or what is defined run
+    # nothing else: an `if` of imports and methods is its imports, `@static
+    # if` too.  What they make the names mean is in the code of the methods.
+    @test [d.kind for d in definitions("@static if Sys.isapple()\n    using Base: tan\nend").definitions] == [R.IMPORT_KIND]
+    mixed = """
+        if VERSION >= v"1.6.0-DEV"
+            if isdefined(Base, :typejoin_union_tuple)
+                using Base: typejoin_union_tuple
+            else
+                using Base.Broadcast: typejoin_union_tuple
+            end
+        else
+            typejoin_union_tuple(::Type) = Any
+        end
+        """
+    @test [d.kind for d in definitions(mixed).definitions] == [R.IMPORT_KIND, R.IMPORT_KIND]
+    @test only(kinds("if true\n    using Base: sqrt\n    f() = 1\nend"))[1] == R.IMPORT_KIND
     @test R.import_conditions(Meta.parse("using Base: sqrt")) == []
 end
 
@@ -262,9 +305,10 @@ end
     s = R.package_sources(t)
     # A statement inside `module CLI` of an included file is in that module.
     @test any(d -> d.file == joinpath("src", "cli", "CLI.jl") && d.mod == "RegressionTestSelector.CLI", s.definitions)
-    # A method of the package is no definition; a macro is one.
+    # A method of the package is no definition, nor is a macro.
     @test !any(d -> startswith(d.text, "function run_item"), s.definitions)
-    @test any(d -> startswith(d.text, "macro testitem"), s.definitions)
+    @test !any(d -> startswith(d.text, "macro testitem"), s.definitions)
+    @test any(d -> startswith(d.text, "const ENV_MODE"), s.definitions)
 end
 
 @noskip @testitem "a selection in a process that loaded the package without a cache file selects as with one" setup=[Package, Processes] begin

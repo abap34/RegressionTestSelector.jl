@@ -1,7 +1,7 @@
 @testsnippet Traces begin
     # A recording that holds `definitions` and nothing else.
     trace_of(definitions::Vector{R.Definition}) = R.Trace("", String[], definitions, R.Binding[], R.RecordedMethod[],
-        Int[], R.RecordedSignature[], Dict{Symbol,String}(), R.RecordedItem[], Pair{String,Float64}[])
+        Int[], Int[], R.RecordedSignature[], Dict{Symbol,String}(), R.RecordedItem[], Pair{String,Float64}[], (), String[], Pair{String,String}[])
     definitions_of(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ""), Meta.parseall(code)).definitions
 end
 
@@ -91,4 +91,11 @@ end
     @test moved("struct C <: Integer\n    a::Int\nend", "struct C <: Integer\n    a::Int\n    b::Int\nend") == String[]
     # A name that means no type moves nothing that can be named.
     @test moved("struct C <: NoSuchType end", "struct C end") == String[]
+end
+
+@testitem "a definition whose printed text is no syntax changes as code that runs" setup=[Package] begin
+    # `expr_text` prints `@traitfn f((g::AG)::!IsDirected)` so that it does not parse again.
+    @test R.parsed_text("@traitfn function articulation((g::AG)::!IsDirected) end") === nothing
+    @test R.parsed_text("const C = 1") == :(const C = 1)
+    @test R.defined_constant(R.parsed_text("@traitfn function articulation((g::AG)::!IsDirected) end")) === nothing
 end

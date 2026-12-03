@@ -169,13 +169,18 @@ end
 without_doc(@nospecialize(ex)) = is_macro_call(ex, (DOC_MACRO,)) && length(ex.args) == 4 ? ex.args[4] : ex
 
 # `ex` without the docstrings anywhere in it: a loop that `@eval`s
-# definitions has the docstrings of what it defines inside.
+# definitions has the docstrings of what it defines inside.  A string that
+# a block holds before its last statement is one that did not attach (a
+# comment between it and the definition), whose value is not used.
 function without_docs(@nospecialize(ex))
     ex isa Expr || return ex
     inner = without_doc(ex)
     inner === ex || return without_docs(inner)
-    return Expr(ex.head, Any[without_docs(a) for a in ex.args]...)
+    args = ex.head === :block ? Any[a for (i, a) in enumerate(ex.args) if i == lastindex(ex.args) || !is_string(a)] : ex.args
+    return Expr(ex.head, Any[without_docs(a) for a in args]...)
 end
+
+is_string(@nospecialize(x)) = x isa String || Meta.isexpr(x, :string)
 
 # A docstring that is an item of its own: `@doc "..." f` or `"..." f`.
 is_bare_doc(@nospecialize(ex)) =
@@ -342,11 +347,23 @@ end
 
 What the `export` and `public` definitions declare.
 """
+# The expression of the text of a definition, or nothing when the text does
+# not parse: the text that `expr_text` prints of some code is no syntax
+# (`(g::AG)::!IsDirected` of `@traitfn`).
+function parsed_text(text::AbstractString)
+    try
+        return Meta.parse(text)
+    catch
+        return nothing
+    end
+end
+
 function public_names(definitions::Vector{Definition})
     out = Set{PublicName}()
     for d in definitions
         d.kind == EXPORT_KIND || continue
-        ex = Meta.parse(d.text)
+        ex = parsed_text(d.text)
+        Meta.isexpr(ex, (:export, :public)) || continue
         for n in ex.args
             n isa Symbol && push!(out, PublicName(d.file, d.mod, ex.head === :export, n))
         end
@@ -634,7 +651,9 @@ end
 function statement_role(code::Core.CodeInfo, mod::Module, @nospecialize(stmt), closure_type::Bool)
     if Meta.isexpr(stmt, :call)
         return call_role(code, mod, stmt, closure_type)
-    elseif Meta.isexpr(stmt, :latestworld) || (!closure_type && stmt isa Union{Core.GotoIfNot,Core.GotoNode})
+    elseif Meta.isexpr(stmt, (:latestworld, :meta)) || (!closure_type && stmt isa Union{Core.GotoIfNot,Core.GotoNode})
+        # `Expr(:meta, :doc)` is where `Base.@__doc__` in the expansion of a
+        # macro lets a docstring attach (`SimpleTraits.@traitfn`): it runs nothing.
         return BUILDS_METHOD
     elseif Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Core.SlotNumber
         return statement_role(code, mod, stmt.args[2], closure_type)

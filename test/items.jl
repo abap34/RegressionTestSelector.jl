@@ -102,3 +102,20 @@ end
     quietly_run(item("random", :(rand())))
     @test Random.default_rng() == state
 end
+
+@noskip @testitem "a test item runs where the package or a snippet makes Test mean another module" setup=[Package, Processes] begin
+    mktempdir() do dir
+        # The package has a submodule `Test` and exports it, as Graphs.jl does.
+        pkg = fixture(dir, "TestNamePkg", "module Test\nhelper() = 1\nend\nexport Test", """
+            @testsnippet Helpers begin
+                using TestNamePkg.Test: helper
+            end
+            @testitem "helper" setup=[Helpers] begin
+                @test helper() == 1
+            end
+            """)
+        result = run_tests(pkg)
+        @test result.ok
+        @test occursin(r"TestNamePkg\s*\|\s*1\s+1", result.output)
+    end
+end

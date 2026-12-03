@@ -81,7 +81,7 @@ function resolved(mod::Module, @nospecialize(ex))
 end
 
 # The type definition in the text of a definition, or nothing.
-parsed_type(text::String) = type_definition(Meta.parse(text))
+parsed_type(text::String) = type_definition(parsed_text(text))
 
 # The names, in the modules of the package, of the type that `ex` names.
 function type_names_of(t::Target, @nospecialize(ex))
@@ -214,7 +214,7 @@ function computed_constants!(names::Set{String}, t::Target, now::Vector{Definiti
         for (i, d) in enumerate(now)
             (d.kind == OTHER_KIND && !followed[i] && any(in(wanted), d.uses)) || continue
             followed[i] = true
-            constant = defined_constant(Meta.parse(d.text))
+            constant = defined_constant(parsed_text(d.text))
             constant === nothing && return "top-level code that names a changed type or constant: $(d.file): $(d.text)"
             for mod in own_modules(t)
                 name = string(mod, '.', constant)
@@ -246,10 +246,10 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     before == after && return Set{String}()
     sort(before) == sort(after) && return "the definitions that are not methods moved"
     changed = [[d for d in trace.definitions if d.kind == OTHER_KIND && !(other_text(d) in after)];
-               [d for d in now if d.kind == OTHER_KIND && !(other_text(d) in before)]]
+               [d for d in now if d.kind == OTHER_KIND && !(other_text(d) in before) && !includes_new_file(t, trace, d)]]
     names = Set{String}()
     for d in changed
-        constant = defined_constant(Meta.parse(d.text))
+        constant = defined_constant(parsed_text(d.text))
         constant === nothing && return "a definition that is not a method changed: $(other_text(d))"
         candidates = String[string(mod, '.', constant) for mod in own_modules(t) if isdefinedglobal(mod, constant)]
         isempty(d.mod) || push!(candidates, string(d.mod, '.', constant))
@@ -272,6 +272,21 @@ end
 # How the name of a macro shows in the key of its method: the type of the
 # macro `@m` is `var"#@m"` (`(::M.var"#@m")(::LineNumberNode, ::Module, ...)`).
 const MACRO_KEY = "var\"#@"
+
+# Whether `d` is `include("file.jl")` of a file of the package that exists
+# and that the recording has no definition of: an `include` that was added
+# runs a new file, whose definitions are collected with the others and
+# compared as theirs (`source_files`).  A file that the recording has
+# definitions of was there, also not included (its definitions are collected
+# all the same): including it now runs them.  An `include` that is gone is a
+# change of what runs, as any other.
+function includes_new_file(t::Target, trace::Trace, d::Definition)
+    ex = parsed_text(d.text)
+    is_literal_include(ex) || return false
+    file = normpath(joinpath(dirname(d.file), ex.args[2]))
+    isfile(joinpath(t.dir, file)) || return false
+    return !any(r -> r.file == file, trace.definitions)
+end
 
 # `X` of `const X = ...` or `const X::T = ...`, or nothing.
 function defined_constant(@nospecialize(ex))
