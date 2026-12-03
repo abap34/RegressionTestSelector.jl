@@ -169,7 +169,7 @@ function read_trace(path::AbstractString)
     trace = Trace((), RecordedMethod[], RecordedSignature[], Dict{Symbol,String}(), RecordedItem[],
         Pair{String,String}[], Pair{String,Float64}[], Any[])
     assume = ()
-    tags = Dict{String,Handler}(handler_tag(h) => h for h in HANDLERS if hasmethod(handler_tag, Tuple{typeof(h)}))
+    tags = Dict{String,Handler}(handler_tag(h) => h for h in HANDLERS if handler_tag(h) !== nothing)
     handler_rows = Dict{Handler,Vector{Vector{String}}}()
     for (n, line) in enumerate(eachline(path))
         f = split(line, '\t')

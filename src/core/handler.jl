@@ -39,11 +39,12 @@ nothing when it keeps nothing.
 record(::Handler, _) = nothing
 
 """
-    handler_tag(h) -> String
+    handler_tag(h) -> Union{Nothing,String}
 
-How the records of `h` begin in the file of a recording.
+How the records of `h` begin in the file of a recording; nothing for a
+handler that keeps nothing in it.
 """
-function handler_tag end
+handler_tag(::Handler) = nothing
 
 """
     rows(h, kept) -> Vector{Vector{String}}
