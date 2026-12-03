@@ -58,9 +58,8 @@ include("core/explain.jl")
 
 include("core/runner.jl")
 
-# A job of a CI service: the files that the test process does not follow, and
-# the command line that runs the tests.
+# A job of a CI service: the files that the test process does not follow.
+# The command line that runs the tests is the package RegressionTestSelectorCLI.
 include("core/files.jl")
-include("cli/CLI.jl")
 
 end # module

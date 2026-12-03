@@ -1,6 +1,7 @@
 @testsnippet Command begin
-    const CLI = R.CLI
-    options(args...) = CLI.JobOptions(collect(String, args))
+    using RegressionTestSelectorCLI
+    const CLI = RegressionTestSelectorCLI
+    options(args...) = CLI.parse_command(collect(String, args))
     # Options of a job of the package in `dir`.
     job_options(dir; default_branch="", assume=()) = CLI.JobOptions(dir, default_branch, String[], assume)
 end
@@ -21,33 +22,29 @@ end
     @test options("ci", "pkg", "--assume=").assume == ()
 end
 
-@testitem "a wrong command line says what is wrong, and how to write it" setup=[Package, Command] begin
-    for (args, problem) in ([] => "the command is `ci` or `prefix`", ["run", "pkg"] => "the command is `ci` or `prefix`",
-        ["ci"] => "give one package directory",
-        ["ci", "a", "b"] => "give one package directory",
+@testitem "a wrong command line says what is wrong" setup=[Package, Command] begin
+    for (args, problem) in ([] => "no command given", ["run", "pkg"] => "unknown command: run",
+        ["ci"] => "required argument package was not provided",
+        ["ci", "a", "b"] => "too many arguments",
         ["ci", "pkg", "--ignore="] => "--ignore needs a pattern",
-        ["ci", "pkg", "--default-branch=main", "--default-branch=dev"] => "--default-branch is given twice",
         # When a job records is not an option.
-        ["ci", "pkg", "--record=always"] => "unknown option --record",
-        ["ci", "pkg", "--recording=rec"] => "unknown option --recording",
+        ["ci", "pkg", "--record=always"] => "unrecognized option --record",
         ["ci", "pkg", "--assume=everything"] => "--assume is a list of dependents, macros, workloads",
-        ["ci", "pkg", "--keep=1"] => "unknown option --keep",
-        ["ci", "pkg", "--always-record"] => "unknown option --always-record")
+        ["ci", "pkg", "--always-record"] => "unrecognized option --always-record",
+        ["prefix", "--keep=1"] => "unrecognized option --keep", ["prefix", "key=a"] => "too many arguments")
         err = try
             options(args...)
             nothing
         catch e
             e
         end
-        @test err isa ArgumentError
-        @test err !== nothing && occursin(problem, err.msg) && occursin("usage:", err.msg)
+        @test err isa CLI.ArgParseError && occursin(problem, err.text)
     end
-    for (args, problem) in ([] => "the command is `ci` or `prefix`", ["prefix", "--key"] => "unknown option --key",
-        ["prefix", "--key=a", "--key=b"] => "--key is given twice", ["prefix", "key=a"] => "unknown option key=a",
-        ["prefix", "--project=a", "--project=b"] => "--project is given twice",
-        ["prefix", "--keep=1"] => "unknown option --keep=1")
-        @test_throws problem CLI.PrefixOptions(collect(String, args))
-    end
+    # An option given twice is the last one.
+    @test options("ci", "pkg", "--default-branch=main", "--default-branch=dev").default_branch == "dev"
+    # The help is shown, and nothing runs.
+    @test redirect_stdout(() -> options("--help"), devnull) === nothing
+    @test redirect_stdout(() -> options("ci", "--help"), devnull) === nothing
 end
 
 @testitem "a job records on the default branch and in scheduled runs" setup=[Package, Command] begin
@@ -127,7 +124,7 @@ end
 end
 
 @testitem "the key under which a job keeps its recordings" setup=[Package, Command] begin
-    prefix(args...; job="test") = CLI.cache_prefix(CLI.PrefixOptions(["prefix"; collect(String, args)]), job)
+    prefix(args...; job="test") = CLI.cache_prefix(options("prefix", args...), job)
     p = prefix()
     @test p == prefix("--project=.", "--key=")
     @test startswith(p, "rts-$(Sys.KERNEL)-$(Sys.ARCH)-$(VERSION)-$(Base.GIT_VERSION_INFO.commit_short)-")
@@ -140,8 +137,10 @@ end
     @test all(q -> length(q) == length(p), others)
     # One package directory, however it is written.
     @test prefix("--project=lib/A") == prefix("--project=./lib/A/") == prefix("--project=$(abspath("lib/A"))")
-    @test CLI.PrefixOptions(["prefix", "--key=linux 1.15", "--project=lib/A"]) == CLI.PrefixOptions("lib/A", "linux 1.15")
-    @test CLI.PrefixOptions(["prefix"]) == CLI.PrefixOptions(CLI.DEFAULT_PROJECT, "")
+    @test options("prefix", "--key=linux 1.15", "--project=lib/A") == CLI.PrefixOptions("lib/A", "linux 1.15")
+    @test options("prefix") == CLI.PrefixOptions(CLI.DEFAULT_PROJECT, "")
+    # The GitHub Action gives empty values.
+    @test options("prefix", "--project=.", "--key=") == options("prefix")
     mktempdir() do dir
         output = joinpath(dir, "output")
         CLI.prefix_to_github(p, R.GitHubVars(; output))
@@ -172,11 +171,14 @@ end
     @test occursin("Warning: w\n", text(CLI.JobReport(:recorded, true, true, "no recording", 3, 3, 1.0, "w")))
 end
 
-@testitem "the module that the GitHub Action runs has an entry point" setup=[Package] begin
+@testitem "the module that the GitHub Action runs is the app, with an entry point" setup=[Package, Command] begin
     action = read(joinpath(ROOT, "action.yml"), String)
     entry = match(r"-m\s+([A-Za-z_][A-Za-z_0-9.]*)\s+ci\b", action)
-    @test entry !== nothing && entry.captures[1] == "RegressionTestSelector.CLI"
-    @test occursin("RegressionTestSelector.CLI prefix --project=", action)
-    @test isdefined(R.CLI, :main)
-    @test isdefined(R.CLI, Symbol("#__main_is_entrypoint__#"))
+    @test entry !== nothing && entry.captures[1] == string(nameof(CLI))
+    @test occursin("$(nameof(CLI)) prefix --project=", action)
+    @test isdefined(CLI, :main)
+    @test isdefined(CLI, Symbol("#__main_is_entrypoint__#"))
+    # The package declares the app.
+    project = Base.parsed_toml(joinpath(pkgdir(CLI), "Project.toml"))
+    @test haskey(project["apps"], CLI.APP)
 end

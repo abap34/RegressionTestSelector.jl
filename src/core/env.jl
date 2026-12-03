@@ -218,7 +218,7 @@ const BRANCH_REF = "refs/heads/"
     GitHubVars
 
 What GitHub Actions tells a step in its environment, which the command line
-of a job reads (`CLI`):
+of a job reads (`RegressionTestSelectorCLI`):
 
 - `actions`: whether the step runs in GitHub Actions (`GITHUB_ACTIONS` is
   `GITHUB_ACTIONS_ON`), where a line `::warning::<message>` of the output

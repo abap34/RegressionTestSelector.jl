@@ -6,10 +6,12 @@
         write(project, replace(read(project, String), "path = \"../../..\"" => "path = $(repr(ROOT))"))
         output = joinpath(dir, "output")
         load_path = "@" * (Sys.iswindows() ? ";" : ":") * "@stdlib"
+        # The app, from the environment of these tests, which has it.
+        app = dirname(Base.active_project())
         # A job with the command line options `options` and the variables `github` of GitHub Actions.
         function job(options...; github=())
             rm(output; force=true)
-            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m RegressionTestSelector.CLI ci $pkg $options`
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$app -m RegressionTestSelectorCLI ci $pkg $options`
             r = run_julia(cmd, R.GITHUB_OUTPUT => output, "JULIA_LOAD_PATH" => load_path,
                 "JULIA_PKG_OFFLINE" => "true", github...)
             return (; r.ok, r.output, outputs=isfile(output) ? read(output, String) : "")
@@ -65,8 +67,8 @@
         @test !failing.ok && failing.outputs == outputs(:selected, false, false)
 
         # A wrong command line runs nothing.
-        wrong = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m RegressionTestSelector.CLI ci`,
+        wrong = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$app -m RegressionTestSelectorCLI ci`,
             "JULIA_LOAD_PATH" => load_path)
-        @test !wrong.ok && occursin("give one package directory", wrong.output)
+        @test !wrong.ok && occursin("required argument package was not provided", wrong.output)
     end
 end

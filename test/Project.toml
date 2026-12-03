@@ -1,7 +1,9 @@
 [deps]
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 RegressionTestSelector = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+RegressionTestSelectorCLI = "297ca5b3-cab5-4b69-b31c-54c24744b3c8"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 RegressionTestSelector = {path = ".."}
+RegressionTestSelectorCLI = {path = "../RegressionTestSelectorCLI"}

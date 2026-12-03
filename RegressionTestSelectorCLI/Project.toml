@@ -1,0 +1,18 @@
+name = "RegressionTestSelectorCLI"
+uuid = "297ca5b3-cab5-4b69-b31c-54c24744b3c8"
+authors = ["abap34 <abap0002@gmail.com>"]
+version = "0.1.0-DEV"
+
+[deps]
+ArgParse = "c7e460c6-2fb9-53a9-8c5b-16f535851c63"
+RegressionTestSelector = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+
+[sources]
+RegressionTestSelector = {path = ".."}
+
+[compat]
+ArgParse = "1.2"
+julia = "1.15"
+
+[apps]
+rts = {}

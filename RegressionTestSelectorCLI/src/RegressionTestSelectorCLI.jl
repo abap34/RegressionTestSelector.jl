@@ -1,61 +1,109 @@
 """
-The command line of the selector: one test job of a CI service (`test_job`),
-and the key under which a job of GitHub Actions keeps its recordings
-(`cache_prefix`).
+The command line of RegressionTestSelector, the app `rts` (`[apps]` of its
+`Project.toml`): one test job of a CI service (`test_job`), and the key under
+which a job of GitHub Actions keeps its recordings (`cache_prefix`).
 
-    julia -m RegressionTestSelector.CLI ci <package directory> [options]
-    julia -m RegressionTestSelector.CLI prefix [--project=<package directory>] [--key=<key>]
+    rts ci <package directory> [--default-branch=<branch>] [--ignore=<pattern>]... [--assume=<assumption>,...]
+    rts prefix [--project=<package directory>] [--key=<key>]
 
-The GitHub Action of this repository (`action.yml`) runs them.  Nothing of
-the selector depends on this module.
+`julia --project=<this directory> -m RegressionTestSelectorCLI` runs it
+without installing the app.  The GitHub Action of the repository
+(`action.yml`) runs it.  The selector does not depend on this package.
 """
-module CLI
+module RegressionTestSelectorCLI
 
-using ..RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, FLOWS_FILE, GitHubVars,
+using ArgParse: ArgParse, ArgParseError, ArgParseSettings, add_arg_table!, parse_args
+using RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, FLOWS_FILE, GitHubVars,
     IgnoredPaths, MODE_RECORD, MODE_SELECT, PUSH_EVENT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN,
     REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE, TRACE_VERSION, Tag, assumptions_text, changed_file, env_pairs,
     flow_text, ignored, parse_assumptions, read_digests, read_flows, read_github, recording_file, sha256,
     trace_assumptions, trace_version, unfield, unfollowed_files, write_digests
 
-# The commands and their options, as they are written on the command line.
-const COMMAND = "ci"
+# The name of the app, and its commands, arguments and options as they are
+# written on the command line.
+const APP = "rts"
+const CI_COMMAND = "ci"
 const PREFIX_COMMAND = "prefix"
+const PACKAGE = "package"
 const IGNORE = "--ignore"                   # may be given more than once
 const DEFAULT_BRANCH = "--default-branch"
 const ASSUME = "--assume"
 const PROJECT = "--project"
 const KEY = "--key"
 
+# Where `parse_args` tells which command was given.
+const COMMAND_KEY = "%COMMAND%"
+
 # The package directory of `prefix` when none is given.
 const DEFAULT_PROJECT = "."
 
-const USAGE = """
-    usage: julia -m RegressionTestSelector.CLI $COMMAND <package directory>
-               [$DEFAULT_BRANCH=<branch>] [$IGNORE=<pattern>]... [$ASSUME=<assumption>,...]
-           julia -m RegressionTestSelector.CLI $PREFIX_COMMAND [$PROJECT=<package directory>] [$KEY=<key>]
+# What to read after a wrong command line.
+const HELP_HINT = "See `$APP --help` and `$APP <command> --help`."
 
-    $COMMAND tests the package.  With a recording in the directory
-    $RECORDING_DIR of the package that is of this version and was made from
-    the same files that the tests do not follow, it runs the test items that
-    the change can affect; otherwise it runs and records every test item.  It
-    also records in a scheduled run of GitHub Actions and on a push to the
-    default branch ($DEFAULT_BRANCH).  Files that
-    match an $IGNORE pattern (relative to the package directory; `*` is any
-    characters but `/`, `**` any characters) are taken to be read by no test;
-    a change of any other file runs every test item, but of the Julia files
-    under src, ext and test and of the files of the environments, which the
-    tests follow.  The exit code is 0 when no test fails, 2 for a wrong
-    command.  $ASSUME lets a recording assume what it cannot check, so that
-    selections run fewer test items: $(join(sort!(collect(values(ASSUME_VALUES))), ", ")) (see the
-    documentation of `RegressionTestSelector.Assumption`).  A recording that
-    assumed something that the job does not records again.
+# Where `parse_args` puts the value of an option: under its name without the dashes.
+value_key(option::String) = String(lstrip(option, '-'))
 
-    $PREFIX_COMMAND writes the prefix of the keys under which a job of GitHub
-    Actions keeps its recordings: of the system, the build of Julia, the job
-    of the workflow, the package directory ($DEFAULT_PROJECT when none is
-    given) and <key>, which sets apart the runs of one job that test the
-    package differently (the test groups of a matrix).
-    """
+"""
+    command_settings() -> ArgParseSettings
+
+The commands of the app and their arguments, for `parse_args`, which throws
+an `ArgParseError` for a wrong command line and returns nothing after it
+shows the help that `--help` asks for.
+"""
+function command_settings()
+    s = ArgParseSettings(; prog=APP, exc_handler=ArgParse.debug_handler, exit_after_help=false,
+        description="Run the test items of a Julia package that a change can affect, against a recording.")
+    assumptions = join(sort!(collect(values(ASSUME_VALUES))), ", ")
+    add_arg_table!(s,
+        CI_COMMAND, Dict(:action => :command, :help => string(
+            "test the package: with a recording in its directory $RECORDING_DIR that is of this version and was ",
+            "made from the same files that the tests do not follow, run the test items that the change can ",
+            "affect, else run and record every test item.  The exit code is 0 when no test fails, 2 for a wrong ",
+            "command line.")),
+        PREFIX_COMMAND, Dict(:action => :command, :help => string(
+            "write the prefix of the keys under which a job of GitHub Actions keeps its recordings: of the ",
+            "system, the build of Julia, the job of the workflow, the package directory and the key")))
+    add_arg_table!(s[CI_COMMAND],
+        PACKAGE, Dict(:required => true, :help => "the directory of the package"),
+        DEFAULT_BRANCH, Dict(:default => "", :help => string(
+            "the branch whose pushes record, as a scheduled run of GitHub Actions does")),
+        IGNORE, Dict(:action => :append_arg, :arg_type => String, :help => string(
+            "a pattern of the files that no test reads, relative to the package directory (`*` is any characters ",
+            "but `/`, `**` any characters).  A change of any other file runs every test item, but of the Julia ",
+            "files under src, ext and test and of the files of the environments, which the tests follow")),
+        ASSUME, Dict(:default => "", :help => string(
+            "what a recording may assume, so that selections run fewer test items, separated by commas: ",
+            assumptions, " (see `RegressionTestSelector.Assumption`).  A recording that assumed something that ",
+            "the job does not records again")))
+    add_arg_table!(s[PREFIX_COMMAND],
+        PROJECT, Dict(:default => DEFAULT_PROJECT, :help => "the package directory, as the job names it"),
+        KEY, Dict(:default => "", :help => string(
+            "what sets apart the runs of one job that test the package differently (the test groups of a matrix)")))
+    return s
+end
+
+"""
+    parse_command(args) -> Union{JobOptions,PrefixOptions,Nothing}
+
+What the command line `args` asks for; nothing after the help that it asks
+for is shown.  A wrong command line is an `ArgParseError`.
+"""
+function parse_command(args::Vector{String})
+    parsed = parse_args(args, command_settings())
+    parsed === nothing && return nothing
+    command = parsed[COMMAND_KEY]
+    o = parsed[command]
+    command == PREFIX_COMMAND && return PrefixOptions(o[value_key(PROJECT)], o[value_key(KEY)])
+    ignore = Vector{String}(o[value_key(IGNORE)])
+    any(isempty, ignore) && throw(ArgParseError("$IGNORE needs a pattern"))
+    assume = try
+        parse_assumptions(o[value_key(ASSUME)])
+    catch err
+        err isa ErrorException || rethrow()
+        throw(ArgParseError("$ASSUME is a list of $(join(sort!(collect(values(ASSUME_VALUES))), ", "))"))
+    end
+    return JobOptions(abspath(o[PACKAGE]), o[value_key(DEFAULT_BRANCH)], ignore, assume)
+end
 
 """
     JobOptions
@@ -69,40 +117,6 @@ struct JobOptions
     ignore::Vector{String}
     # What a recording assumes (`Assumption`).
     assume::Tuple{Vararg{Assumption}}
-end
-
-usage_error(problem::String) = throw(ArgumentError(string(problem, "\n\n", USAGE)))
-
-function JobOptions(args::Vector{String})
-    (!isempty(args) && args[1] == COMMAND) || usage_error("the command is `$COMMAND` or `$PREFIX_COMMAND`")
-    positional = String[]
-    values = Dict{String,String}()
-    ignore = String[]
-    for arg in args[2:end]
-        if !startswith(arg, "--")
-            push!(positional, arg)
-            continue
-        end
-        occursin('=', arg) || usage_error("unknown option $arg")
-        name, value = split(arg, '='; limit=2)
-        if name == IGNORE
-            isempty(value) && usage_error("$IGNORE needs a pattern")
-            push!(ignore, value)
-        elseif name in (DEFAULT_BRANCH, ASSUME)
-            haskey(values, name) && usage_error("$name is given twice")
-            values[name] = value
-        else
-            usage_error("unknown option $name")
-        end
-    end
-    length(positional) == 1 || usage_error("give one package directory")
-    assume = try
-        parse_assumptions(get(values, ASSUME, ""))
-    catch err
-        err isa ErrorException ? usage_error("$ASSUME is a list of $(join(sort!(collect(Base.values(ASSUME_VALUES))), ", "))") :
-            rethrow()
-    end
-    return JobOptions(abspath(only(positional)), get(values, DEFAULT_BRANCH, ""), ignore, assume)
 end
 
 """
@@ -280,18 +294,6 @@ struct PrefixOptions
     key::String
 end
 
-function PrefixOptions(args::Vector{String})
-    (!isempty(args) && args[1] == PREFIX_COMMAND) || usage_error("the command is `$COMMAND` or `$PREFIX_COMMAND`")
-    values = Dict{String,String}()
-    for arg in args[2:end]
-        name, value = occursin('=', arg) ? split(arg, '='; limit=2) : (arg, "")
-        name in (PROJECT, KEY) && occursin('=', arg) || usage_error("unknown option $arg")
-        haskey(values, name) && usage_error("$name is given twice")
-        values[name] = value
-    end
-    return PrefixOptions(get(values, PROJECT, DEFAULT_PROJECT), get(values, KEY, ""))
-end
-
 """
     cache_prefix(options, job) -> String
 
@@ -334,12 +336,13 @@ end
 function (@main)(args::Vector{String})
     # The options of `prefix` or of `ci`.
     parsed = try
-        !isempty(args) && args[1] == PREFIX_COMMAND ? PrefixOptions(args) : JobOptions(args)
+        parse_command(args)
     catch err
-        err isa ArgumentError || rethrow()
-        println(stderr, err.msg)
+        err isa ArgParseError || rethrow()
+        println(stderr, err.text, "\n", HELP_HINT)
         return 2
     end
+    parsed === nothing && return 0
     github = read_github(ENV)
     if parsed isa PrefixOptions
         prefix = cache_prefix(parsed, github.job)
@@ -359,4 +362,4 @@ function (@main)(args::Vector{String})
     return report.passed ? 0 : 1
 end
 
-end # module CLI
+end # module RegressionTestSelectorCLI

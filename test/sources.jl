@@ -303,8 +303,8 @@ end
           Set(relpath(joinpath(dir, f), ROOT) for (dir, _, fs) in walkdir(joinpath(ROOT, "src")) for f in fs if endswith(f, ".jl"))
     @test all(f -> f.scope.mod === RegressionTestSelector, files)
     s = R.package_sources(t)
-    # A statement inside `module CLI` of an included file is in that module.
-    @test any(d -> d.file == joinpath("src", "cli", "CLI.jl") && d.mod == "RegressionTestSelector.CLI", s.definitions)
+    # A statement inside `module Tag` of an included file is in that module.
+    @test any(d -> d.file == joinpath("src", "core", "trace.jl") && d.mod == "RegressionTestSelector.Tag", s.definitions)
     # A method of the package is no definition, nor is a macro.
     @test !any(d -> startswith(d.text, "function run_item"), s.definitions)
     @test !any(d -> startswith(d.text, "macro testitem"), s.definitions)

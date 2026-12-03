@@ -120,13 +120,15 @@ end
     @test entry !== nothing
     if entry !== nothing
         load_path = "@" * (Sys.iswindows() ? ";" : ":") * "@stdlib"
+        # The app, from the environment of these tests, which has it.
+        app = dirname(Base.active_project())
         # Loads the module without running its command.
-        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$ROOT -e $("using " * entry.captures[1])`
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$app -e $("using " * entry.captures[1])`
         @test run_julia(cmd, "JULIA_LOAD_PATH" => load_path).ok
-        # Its command line says how to use it.
-        usage = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$ROOT -m $(entry.captures[1]) ci`,
+        # Its command line says where to read how to use it.
+        usage = run_julia(`$(Base.julia_cmd()) --startup-file=no --project=$app -m $(entry.captures[1]) ci`,
             "JULIA_LOAD_PATH" => load_path)
-        @test !usage.ok && occursin("usage:", usage.output)
+        @test !usage.ok && occursin("--help", usage.output)
     end
 end
 

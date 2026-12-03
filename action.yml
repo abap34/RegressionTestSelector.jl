@@ -46,15 +46,17 @@ outputs:
 runs:
   using: composite
   steps:
-    # The selector of this action, in an environment of its own.
+    # The selector of this action and its command line, in an environment of its own.
     - shell: bash
-      run: julia --startup-file=no --project=@rts -e 'using Pkg; Pkg.develop(path=ENV["GITHUB_ACTION_PATH"])'
+      run: |
+        julia --startup-file=no --project=@rts -e 'using Pkg; root = ENV["GITHUB_ACTION_PATH"]
+            Pkg.develop([PackageSpec(path=root), PackageSpec(path=joinpath(root, "RegressionTestSelectorCLI"))])'
     - id: cache
       shell: bash
       env:
         RTS_PROJECT: ${{ inputs.project }}
         RTS_KEY: ${{ inputs.key }}
-      run: julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI prefix --project="$RTS_PROJECT" --key="$RTS_KEY"
+      run: julia --startup-file=no --project=@rts -m RegressionTestSelectorCLI prefix --project="$RTS_PROJECT" --key="$RTS_KEY"
     # The newest recording that this job may read, into the directory .rts of
     # the package: of this branch, else of the default branch.  One recording
     # is kept per commit: a later job of the same commit finds it and has
@@ -77,7 +79,7 @@ runs:
         while IFS= read -r pattern; do
           if [ -n "$pattern" ]; then flags+=(--ignore="$pattern"); fi
         done <<< "$RTS_IGNORE"
-        julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI ci "$RTS_PROJECT" \
+        julia --startup-file=no --project=@rts -m RegressionTestSelectorCLI ci "$RTS_PROJECT" \
           --default-branch="$RTS_DEFAULT_BRANCH" --assume="$RTS_ASSUME_INPUT" "${flags[@]}"
     # Also the recording of a run with failing test items: they run again until they pass.
     - if: always() && steps.test.outputs.updated == 'true'
