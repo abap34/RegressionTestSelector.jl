@@ -189,11 +189,8 @@ follow.
 """
 function run_all_reason(trace::Trace, t::Target)
     trace.julia == julia_version() || return "another Julia: $(trace.julia) was recorded"
-    loaded = environment(t)
-    differing = first_missing(loaded, trace.environment)
-    differing === nothing || return "another environment: $differing"
-    gone = first_missing(trace.environment, loaded)
-    gone === nothing || return "another environment: $gone is not loaded"
+    environment = environment_change(trace.environment, t)
+    environment === nothing || return "another environment: $environment"
     binding = changed_binding(trace, t)
     binding === nothing || return "a name of the package means something else: $binding"
     return nothing

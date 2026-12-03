@@ -46,6 +46,7 @@ include("core/edges.jl")
 
 # Recordings, what changed since one, and why a selection runs what it runs.
 include("core/sources.jl")
+include("core/dependencies.jl")
 include("core/reach.jl")
 include("core/trace.jl")
 include("core/definitions.jl")

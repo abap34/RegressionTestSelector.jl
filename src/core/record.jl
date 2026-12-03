@@ -17,15 +17,17 @@ end
     Recorder(t)
 
 What a recording run keeps while the test items run: what the package was
-when the tests began (its environment, its definitions that are not
-methods, what the names of its top-level code meant, and where the code that
-ran when it loaded is found, `load_roots`), and what each test item
-dispatched.  `assume` is what the recording assumes (`Assumption`).
+when the tests began (the packages that were loaded, its definitions that
+are not methods, what the names of its top-level code meant, and where the
+code that ran when it loaded is found, `load_roots`), and what each test
+item dispatched.  `assume` is what the recording assumes (`Assumption`).
 """
 struct Recorder
     target::Target
     assume::Tuple{Vararg{Assumption}}
-    environment::Vector{String}
+    # The packages that were loaded when the tests began: the others were
+    # loaded by the test items (`LOADED_BY_ITEMS`).
+    before::Set{Base.PkgId}
     definitions::Vector{Definition}
     bindings::Vector{Binding}
     # Where the code that ran when the package loaded is found
@@ -60,8 +62,8 @@ function Recorder(t::Target, assume::Tuple{Vararg{Assumption}}=())
     # What reading the sources and digesting the methods dispatched is neither.
     take_dispatched!(t)
     take_invoked!(own)
-    return Recorder(t, assume, environment(t), definitions, meanings, called, compiled, own, digests, Dispatched[],
-        Ref(0.0))
+    return Recorder(t, assume, Set(keys(Base.loaded_modules)), definitions, meanings, called, compiled, own, digests,
+        Dispatched[], Ref(0.0))
 end
 
 # What a test item dispatched is taken when it ends.  Between test items, the
@@ -131,6 +133,6 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     id_of_key = Dict(m.key => i for (i, m) in enumerate(recorded))
     loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
     loaded_calls = sort!(unique!(Int[recorded_signature_id(s) for s in loaded.signatures]))
-    return Trace(julia_version(), r.environment, r.definitions, r.bindings, recorded, loaded_methods, loaded_calls,
-        signatures, snippets, recorded_items, timing, r.assume, dependents(t), extension_digests(t))
+    return Trace(julia_version(), environment(t, r.before), r.definitions, r.bindings, recorded, loaded_methods,
+        loaded_calls, signatures, snippets, recorded_items, timing, r.assume, dependents(t), extension_digests(t))
 end

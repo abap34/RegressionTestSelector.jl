@@ -324,3 +324,38 @@ end
         check_regression(pkg, joinpath("src", "extra.jl"), "LIMIT = 10" => "LIMIT = 20", [("regression", 0, 1, 0)])
     end
 end
+
+@noskip @testitem "the code of a package of the environment changes with the same version" setup=[Package, Processes, Regressions, Auxiliary] begin
+    mktempdir() do dir
+        extra = auxiliary_package(dir, "value() = 1")
+        source = joinpath("..", "ExtraPkg", "src", "ExtraPkg.jl")
+        # Loaded by the test files.
+        pkg = case_package(joinpath(dir, "files"), "", "@test Main.ExtraPkg.value() == 1"; imports=", ExtraPkg")
+        cp(extra, joinpath(dir, "files", "ExtraPkg"))
+        plan = check_regression(pkg, source, "value() = 1" => "value() = 2", [("regression", 0, 1, 0)];
+            extra=[joinpath(dir, "files", "ExtraPkg")])
+        @test plan.scope == "all" && occursin("the code of ExtraPkg 0.1.0 changed", plan.reason)
+
+        # Loaded by a snippet, when the test items run: a selection finds it where the environment has it.
+        pkg = case_package(joinpath(dir, "items"), "", "")
+        cp(extra, joinpath(dir, "items", "ExtraPkg"))
+        write(joinpath(pkg, "test", "runtests.jl"), """
+            using RegressionTestSelector, CasePkg
+            @testsnippet Extra begin
+                using ExtraPkg
+            end
+            @testitem "regression" setup=[Extra] begin
+                @test ExtraPkg.value() == 1
+            end
+            """)
+        environments = [joinpath(dir, "items", "ExtraPkg")]
+        @test record!(pkg; extra=environments).ok
+        by = Dict(d.id.name => d.loaded_by for d in recording(pkg).environment)
+        @test by["ExtraPkg"] == R.LOADED_BY_ITEMS && by["RegressionTestSelector"] == R.LOADED_BY_TESTS
+        @test !haskey(by, "CasePkg")
+        @test planned(pkg; extra=environments).scope == "none"
+        plan = check_regression(pkg, source, "value() = 1" => "value() = 2", [("regression", 0, 1, 0)];
+            extra=environments)
+        @test plan.scope == "all" && occursin("the code of ExtraPkg 0.1.0 changed", plan.reason)
+    end
+end

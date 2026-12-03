@@ -1,4 +1,4 @@
-const TRACE_VERSION = "7"
+const TRACE_VERSION = "8"
 
 module Tag
 const VERSION = "V"
@@ -85,12 +85,12 @@ RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signa
 """
     Trace
 
-A recording: the environment, the definitions and methods of the package,
-and every test item with what it used.
+A recording: the environment (`Dependency`), the definitions and methods of
+the package, and every test item with what it used.
 """
 struct Trace
     julia::String
-    environment::Vector{String}
+    environment::Vector{Dependency}
     definitions::Vector{Definition}
     bindings::Vector{Binding}
     methods::Vector{RecordedMethod}
@@ -142,7 +142,7 @@ function write_trace(path::AbstractString, t::Trace)
         write_line(io, Tag.ASSUMPTIONS, assumptions_text(t.assume))
         write_line(io, Tag.DEPENDENTS, field(list(t.dependents)))
         foreach(((name, d),) -> write_line(io, Tag.EXTENSION, field(name), d), t.extensions)
-        foreach(e -> write_line(io, Tag.ENVIRONMENT, field(e)), t.environment)
+        foreach(d -> write_line(io, Tag.ENVIRONMENT, environment_fields(d)...), t.environment)
         for d in t.definitions
             write_line(io, Tag.DEFINITION, Int(d.kind), field(d.file), field(d.mod), field(String(d.name)),
                 field(list(d.qualified)), field(d.text))
@@ -179,7 +179,7 @@ function read_trace(path::AbstractString)
     assume = ()
     users = String[]
     extensions = Pair{String,String}[]
-    environment, definitions, bindings = String[], Definition[], Binding[]
+    environment, definitions, bindings = Dependency[], Definition[], Binding[]
     methods, loaded, loaded_calls, signatures = RecordedMethod[], Int[], Int[], RecordedSignature[]
     snippets, items, timing = Dict{Symbol,String}(), RecordedItem[], Pair{String,Float64}[]
     for (n, line) in enumerate(eachline(path))
@@ -196,7 +196,7 @@ function read_trace(path::AbstractString)
         elseif tag == Tag.EXTENSION
             push!(extensions, unfield(f[2]) => String(f[3]))
         elseif tag == Tag.ENVIRONMENT
-            push!(environment, unfield(f[2]))
+            push!(environment, read_dependency(f))
         elseif tag == Tag.DEFINITION
             push!(definitions, Definition(DefinitionKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4]),
                 Symbol(unfield(f[5])), unfield(f[7]), read_list(unfield(f[6]))))
@@ -259,20 +259,19 @@ end
 
 julia_version() = string(VERSION, " ", Base.GIT_VERSION_INFO.commit_short)
 
-"""
-    environment(t) -> Vector{String}
+# A package of the environment, as a recording writes it (`Tag.ENVIRONMENT`):
+# its name, its UUID (`NO_UUID` when it has none), its version, its code, and
+# what loaded it.
+const NO_UUID = "-"
 
-Every loaded package but the one under test, with its version, sorted: when
-another version of a dependency is used, every test item runs.
-"""
-function environment(t::Target)
-    out = String[]
-    for (id, mod) in Base.loaded_modules
-        own_module(t, mod) && continue
-        version = pkgversion(mod)
-        push!(out, string(id.name, ' ', version === nothing ? "-" : version))
-    end
-    return sort!(unique!(out))
+environment_fields(d::Dependency) = (field(d.id.name), d.id.uuid === nothing ? NO_UUID : string(d.id.uuid),
+    field(d.version), field(d.code), LOADED_BY_VALUES[d.loaded_by])
+
+function read_dependency(f)
+    uuid = f[3] == NO_UUID ? nothing : Base.UUID(f[3])
+    loaded_by = enum_of(LOADED_BY_VALUES, f[6])
+    loaded_by === nothing && error("unknown loader of a package: $(repr(f[6]))")
+    return Dependency(Base.PkgId(uuid, unfield(f[2])), unfield(f[4]), unfield(f[5]), loaded_by)
 end
 
 # ------------------------------------------------------------------- bindings

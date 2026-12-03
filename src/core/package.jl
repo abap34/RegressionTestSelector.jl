@@ -44,9 +44,12 @@ function memo!(f::F, cache::AbstractDict{K,V}, @nospecialize(key)) where {F,K,V}
     return cache[key] = f(key)
 end
 
-# The directories whose files hold code of the package: an extension is a
-# module of its own, whose file is under `ext/`.
-const PACKAGE_DIRECTORIES = ("src", "ext")
+# The directories whose files hold code of the package: the file of its
+# module is under `src/`, and an extension is a module of its own, whose file
+# is under `ext/`.
+const SOURCE_DIRECTORY = "src"
+const EXTENSION_DIRECTORY = "ext"
+const PACKAGE_DIRECTORIES = (SOURCE_DIRECTORY, EXTENSION_DIRECTORY)
 
 inside(file::AbstractString, dir::AbstractString) = startswith(file, dir * "/")
 

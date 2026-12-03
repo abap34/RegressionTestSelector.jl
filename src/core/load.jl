@@ -111,8 +111,6 @@ end
 # it extends: its methods are not there when the selection is made, before
 # the test items run.  Its files tell whether they changed.
 
-const EXTENSION_DIRECTORY = "ext"
-
 # The files of the extension `name` of the package in `dir`: `ext/<name>.jl`,
 # or the files under `ext/<name>/`, sorted.
 function extension_files(dir::AbstractString, name::AbstractString)

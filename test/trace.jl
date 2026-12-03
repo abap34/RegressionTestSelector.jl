@@ -23,7 +23,13 @@ end
     items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
             [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true"),
         R.RecordedItem("noskip", "test/b.jl", 1, true, R.Outcome(0, 0, 1, 0, 1.5), Int[], Int[], Int[], Int[], Symbol[], "")]
-    t = R.Trace("1.15.0-DEV abc", ["Random 1.11.0", "Test -"], definitions, bindings, methods, [2], [1],
+    environment = [
+        R.Dependency(Base.PkgId(Base.UUID("9a3f8284-a2c9-5f02-9a11-845980a1fd5c"), "Random"), "1.11.0", R.STDLIB_CODE,
+            R.LOADED_BY_TESTS),
+        R.Dependency(Base.PkgId(nothing, "Main"), R.NO_VERSION, R.NO_CODE, R.LOADED_BY_TESTS),
+        R.Dependency(Base.PkgId(Base.UUID("00000000-0000-0000-0000-000000000001"), "Local\tPkg"), "0.1.0",
+            R.FILES_CODE * "ab12", R.LOADED_BY_ITEMS)]
+    t = R.Trace("1.15.0-DEV abc", environment, definitions, bindings, methods, [2], [1],
         signatures, Dict(:Setup => "const X = 1", :More => "y = 2"), items, ["preparing" => 0.5, "finishing" => 0.125], (R.ASSUME_WORKLOADS,),
         ["Extra Pkg", "Other"], ["PkgExt" => "abc", "Other Ext" => "def"])
     mktempdir() do dir
