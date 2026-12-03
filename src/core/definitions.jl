@@ -252,8 +252,12 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     for m in trace.methods
         is_macro(m) && any(in(names), m.refs) && return "a macro of the package reads a changed constant: $(m.key)"
     end
-    for d in now, n in names
-        d.kind == TYPE_KIND && Symbol(last_part(n)) in d.uses &&
+    # A type definition names it by its last part (`NTuple{N,Int}`), in its syntax.
+    wanted = Set{Symbol}(Symbol(last_part(n)) for n in names)
+    for d in now
+        d.kind == TYPE_KIND || continue
+        ex = parsed_text(d.text)
+        (ex === nothing || any(in(wanted), all_symbols(ex))) &&
             return "a type definition names a changed constant: $(d.file): $(d.name)"
     end
     return names

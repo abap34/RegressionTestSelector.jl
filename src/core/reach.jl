@@ -3,15 +3,6 @@
 # but itself, which tells most signatures apart without subtyping.
 @enum CalleeKind FUNCTION = 1 CONSTRUCTOR = 2 OTHER_CALLEE = 3
 
-# How the text of a type of the code of the tests begins: of `Main` or a
-# module under it, such as the module of a test item
-# (`Main.var"@testitem name".var"#1#2"`) or of the code that `julia -e` runs
-# (`Main.anonymous`).
-const TEST_CODE_PREFIX = string(nameof(Main), '.')
-# How the text of a callee of the code of the tests begins: a callable of a
-# type of it (a closure), or a function of it (`typeof(Main.helper)`).
-const TEST_CALLEE_PREFIXES = (TEST_CODE_PREFIX, string("typeof(", TEST_CODE_PREFIX))
-
 # What a signature calls: its first parameter.
 function callee_type(@nospecialize(sig))
     t = Base.unwrap_unionall(sig)
@@ -23,6 +14,26 @@ function callee_kind(@nospecialize(callee))
     callee isa DataType && callee <: Function && Base.issingletontype(callee) && return FUNCTION
     callee isa Type && callee <: Type && return CONSTRUCTOR
     return OTHER_CALLEE
+end
+
+"""
+    own_callee(t, sig) -> Bool
+
+Whether what `sig` calls is a function or type of the package: `f` of
+`typeof(f)`, `T` of `Type{T}`, or a type `T` whose values are called.
+"""
+function own_callee(t::Target, @nospecialize(sig))
+    callee = callee_type(sig)
+    kind = callee_kind(callee)
+    kind == FUNCTION && return own_module(t, parentmodule(callee.instance))
+    body = Base.unwrap_unionall(callee)
+    if kind == CONSTRUCTOR
+        # The type `T` of `Type{T}` (`inner_types`).
+        inner = body isa DataType ? collect(Any, body.parameters) : inner_types(body)
+        isempty(inner) && return false
+        body = Base.unwrap_unionall(first(inner))
+    end
+    return body isa DataType && own_module(t, body.name.module)
 end
 
 """
@@ -46,12 +57,13 @@ RecordedSignature(names::Names, @nospecialize(sig)) =
 
 # ---------------------------------------------------------------- reading types
 
-# Where the text of a type is evaluated: every loaded module is visible by
-# name.  What was read is kept: the same text is asked about for every
-# method that was added.
+# Where the text of a type (`type_text`) is built back into a type: every
+# loaded module is visible by name, and the stable names of the functions
+# that lowering generated are their names here.  What was read is kept: the
+# same text is asked about for every method that was added.
 struct TypeReader
     scope::Module
-    generated::Dict{String,String}   # stable name of a generated function => its name here
+    generated::Dict{Symbol,Symbol}   # stable name of a generated function => its name here
     read::Dict{String,Any}
     callees::Dict{Tuple{String,String},Bool}
 end
@@ -62,65 +74,98 @@ function TypeReader(names::Names)
         name = nameof(mod)
         isdefined(scope, name) || Core.eval(scope, Expr(:const, Expr(:(=), name, mod)))
     end
-    generated = Dict{String,String}(stable => String(name) for (name, stable) in names.stable)
+    generated = Dict{Symbol,Symbol}(Symbol(stable) => name for (name, stable) in names.stable)
     return TypeReader(scope, generated, Dict{String,Any}(), Dict{Tuple{String,String},Bool}())
 end
 
-# The text of a type is made of few kinds of expressions.  Building the type
-# from them directly is much faster than evaluating the expression, which
-# lowers it first.  `NotBuilt()` when the expression has another form or
-# names something that does not exist here.
+# The text of a type is made of the expressions that `type_expr` writes; the
+# type is built from them directly, never evaluated.  `NotBuilt()` when the
+# expression has another form or names something that does not exist here.
 struct NotBuilt end
 
-function built(scope::Module, @nospecialize(ex), variables::Vector{Pair{Symbol,TypeVar}})
+function built(reader::TypeReader, @nospecialize(ex), variables::Vector{Pair{Symbol,TypeVar}})
     if ex isa Symbol
         for (name, variable) in Iterators.reverse(variables)
             name === ex && return variable
         end
-        return isdefined(scope, ex) ? getglobal(scope, ex) : NotBuilt()
+        return isdefined(reader.scope, ex) ? getglobal(reader.scope, ex) : NotBuilt()
     elseif ex isa QuoteNode
         return ex.value
     elseif !(ex isa Expr)
-        return ex                # a number, a string, a character
+        return ex                # a number, a character
     elseif ex.head === :. && length(ex.args) == 2 && ex.args[2] isa QuoteNode
-        owner = built(scope, ex.args[1], variables)
+        owner = built(reader, ex.args[1], variables)
         name = ex.args[2].value
-        return owner isa Module && name isa Symbol && isdefined(owner, name) ? getglobal(owner, name) : NotBuilt()
+        name isa Symbol || return NotBuilt()
+        name = get(reader.generated, name, name)
+        return owner isa Module && isdefined(owner, name) ? getglobal(owner, name) : NotBuilt()
     elseif ex.head === :curly
-        parts = Any[built(scope, a, variables) for a in ex.args]
-        any(p -> p isa NotBuilt, parts) && return NotBuilt()
-        return Core.apply_type(parts...)
+        return built_curly(reader, ex, variables)
     elseif ex.head === :tuple
-        parts = Any[built(scope, a, variables) for a in ex.args]
+        parts = Any[built(reader, a, variables) for a in ex.args]
         return any(p -> p isa NotBuilt, parts) ? NotBuilt() : (parts...,)
-    elseif ex.head === :call && length(ex.args) == 2 && ex.args[1] === :typeof
-        value = built(scope, ex.args[2], variables)
-        return value isa NotBuilt ? value : typeof(value)
+    elseif ex.head === :call && length(ex.args) == 2
+        callee = ex.args[1] === :typeof ? typeof : built(reader, ex.args[1], variables)
+        value = built(reader, ex.args[2], variables)
+        value isa NotBuilt && return value
+        callee === typeof && return typeof(value)
+        # A number of a type that a literal does not tell (`Core.Int32(1)`).
+        callee isa DataType && callee <: Number && isprimitivetype(callee) && value isa Number && return callee(value)
+        return NotBuilt()
     elseif ex.head === :where && length(ex.args) >= 2
-        added = 0
-        for declaration in ex.args[2:end]
-            variable = built_variable(scope, declaration, variables)
-            if variable === nothing
-                resize!(variables, length(variables) - added)
-                return NotBuilt()
-            end
-            push!(variables, variable.name => variable)
-            added += 1
-        end
-        body = built(scope, ex.args[1], variables)
-        mine = [pop!(variables).second for _ in 1:added]       # the innermost first
-        body isa NotBuilt && return body
-        for variable in mine
-            body = UnionAll(variable, body)
-        end
-        return body
+        return built_where(reader, ex, variables)
     end
     return NotBuilt()
 end
 
+# `T{A, B}`, where a parameter may be `<:U` or `>:L`: a variable of its own,
+# bound around the type (what `readable` writes for a part that it cannot read).
+function built_curly(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol,TypeVar}})
+    parts = Any[]
+    around = TypeVar[]
+    for a in ex.args
+        if (Meta.isexpr(a, :<:, 1) || Meta.isexpr(a, :>:, 1)) && a !== first(ex.args)
+            bound = built(reader, a.args[1], variables)
+            (bound isa Type || bound isa TypeVar) || return NotBuilt()
+            v = a.head === :<: ? TypeVar(:_, bound) : TypeVar(:_, bound, Any)
+            push!(around, v)
+            push!(parts, v)
+        else
+            part = built(reader, a, variables)
+            part isa NotBuilt && return part
+            push!(parts, part)
+        end
+    end
+    T = Core.apply_type(parts...)
+    for v in Iterators.reverse(around)
+        T = UnionAll(v, T)
+    end
+    return T
+end
+
+function built_where(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol,TypeVar}})
+    added = 0
+    for declaration in ex.args[2:end]
+        variable = built_variable(reader, declaration, variables)
+        if variable === nothing
+            resize!(variables, length(variables) - added)
+            return NotBuilt()
+        end
+        push!(variables, variable.name => variable)
+        added += 1
+    end
+    body = built(reader, ex.args[1], variables)
+    mine = [pop!(variables).second for _ in 1:added]       # the innermost first
+    body isa NotBuilt && return body
+    for variable in mine
+        body = UnionAll(variable, body)
+    end
+    return body
+end
+
 # `T`, `T<:U`, `T>:L` or `L<:T<:U` after `where`.
-function built_variable(scope::Module, @nospecialize(d), variables::Vector{Pair{Symbol,TypeVar}})
-    bound(x) = built(scope, x, variables)
+function built_variable(reader::TypeReader, @nospecialize(d), variables::Vector{Pair{Symbol,TypeVar}})
+    bound(x) = built(reader, x, variables)
     usable(x) = !(x isa NotBuilt) && (x isa Type || x isa TypeVar)
     if d isa Symbol
         return TypeVar(d)
@@ -138,27 +183,23 @@ function built_variable(scope::Module, @nospecialize(d), variables::Vector{Pair{
     return nothing
 end
 
+# The value that `ex` builds, or nothing.
 function evaluated(reader::TypeReader, @nospecialize(ex))
     # The bindings of the scope are defined after the code that reads types
     # began to run, in a later world: they are read in the latest one.
     value = try
-        Base.invokelatest(built, reader.scope, ex, Pair{Symbol,TypeVar}[])
+        Base.invokelatest(built, reader, ex, Pair{Symbol,TypeVar}[])
     catch
         NotBuilt()
     end
-    value isa NotBuilt || return Some{Any}(value)
-    return try
-        Some{Any}(Core.eval(reader.scope, ex))
-    catch
-        nothing
-    end
+    return value isa NotBuilt ? nothing : Some{Any}(value)
 end
 
 const ANY_PARAMETER = Expr(:<:, :Any)
 
 # An expression for a supertype of the type that `ex` names, in which every
-# part that cannot be evaluated here is replaced by "any parameter", or
-# nothing when `ex` as a whole cannot be evaluated.
+# part that cannot be built here is replaced by "any parameter", or nothing
+# when `ex` as a whole cannot be built.
 function readable(reader::TypeReader, @nospecialize(ex))
     evaluated(reader, ex) === nothing || return ex
     (ex isa Expr && ex.head === :curly && evaluated(reader, ex.args[1]) !== nothing) || return nothing
@@ -172,17 +213,8 @@ end
 # type; nothing when no type is left.
 function read_type(reader::TypeReader, text::String)
     get!(reader.read, text) do
-        # The stable names of generated functions are their names here.
-        source = text
-        for found in eachmatch(r"var\"([^\"]+)\"", text)
-            name = something(found.captures[1])
-            STABLE_MARK in name || continue
-            actual = get(reader.generated, name, nothing)
-            actual === nothing && continue
-            source = replace(source, found.match => string("var\"", actual, "\""))
-        end
         ex = try
-            Meta.parse(source)
+            Meta.parse(text)
         catch
             return nothing
         end
@@ -204,10 +236,6 @@ function may_reach(reader::TypeReader, m::Method, key::String, call::RecordedSig
     if kind != OTHER_CALLEE && call.kind != OTHER_CALLEE
         kind == call.kind || return false
     end
-    # A function of the code of the tests, such as a closure in the code of a
-    # test item, does not exist here, and no method of the package is a
-    # method of it.
-    kind == FUNCTION && call.kind == FUNCTION && any(p -> startswith(call.callee, p), TEST_CALLEE_PREFIXES) && return false
     # Most calls call something else.  That is seen from the first parameter
     # alone, which many calls share, before the whole signature is read.
     pair = (key, call.callee)

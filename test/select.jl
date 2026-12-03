@@ -13,8 +13,7 @@
     changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=Set{String}(),
         exported=String[]) =
         R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
-            R.Touched(Set(touched_methods), Set(touched_signatures), types), exported, Pair{String,Vector{String}}[], String[],
-            String[], false)
+            R.Touched(Set(touched_methods), Set(touched_signatures), types), exported, R.AddedOrGone[], String[], false)
     why(c; r=recorded(), item=test_item(), code=code) = R.why_runs(trace_with(r), r, item, code, c)
 end
 
@@ -134,6 +133,16 @@ end
     scalar_rule = R.RecordedMethod("ChainRulesCore.derivatives_given_output(::Any, ::typeof(Pkg.f), ::Number)", "digest",
         "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, String[], "PkgRandomExt", ["Pkg.f"], "derivatives_given_output")
     @test R.extension_of(scalar_rule, names) == "PkgRandomExt"
+end
+
+@testitem "a method of a function or type of the package is known from its signature" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    @test R.own_callee(t, Tuple{typeof(R.read_trace), String})
+    @test R.own_callee(t, Tuple{Type{R.Item}, String})                 # a constructor
+    @test R.own_callee(t, Tuple{R.Decision, Int})                      # a value that is called
+    @test !R.own_callee(t, Tuple{typeof(sum), Vector{R.Item}})         # a function of Base
+    @test !R.own_callee(t, Tuple{typeof(Core.kwcall), NamedTuple, typeof(R.read_trace)})
+    @test !R.own_callee(t, Tuple{Type{Vector{R.Item}}, Int})
 end
 
 @testitem "a changed type touches the methods and calls whose signatures name it" setup=[Package, Decisions] begin

@@ -1,4 +1,4 @@
-const TRACE_VERSION = "9"
+const TRACE_VERSION = "10"
 
 module Tag
 const VERSION = "V"
@@ -36,8 +36,9 @@ end
 A method of the package in the recorded run: its key (the text of its
 signature), the digest of its code, where it is defined, what its code
 reads besides functions (`value_refs`), its module, the types and functions
-of the package that its signature names (`type_names`), and the name of its
-function (`@m` for a macro).
+of the package that its signature names (`type_names`), the name of its
+function (`@m` for a macro), and whether it is a method of a function or
+type of the package (`own_callee`).
 """
 struct RecordedMethod
     key::String
@@ -49,10 +50,12 @@ struct RecordedMethod
     mod::String
     signature_names::Vector{String}
     name::String
+    own_callee::Bool
 end
 
-RecordedMethod(key::String, digest::String, file::String, line::Int, refs::Vector{String}, mod::String="") =
-    RecordedMethod(key, digest, file, line, refs, mod, String[], "")
+RecordedMethod(key::String, digest::String, file::String, line::Int, refs::Vector{String}, mod::String="",
+               signature_names::Vector{String}=String[], name::String="") =
+    RecordedMethod(key, digest, file, line, refs, mod, signature_names, name, false)
 
 # Whether the function named `name` is a macro (`@m`).
 is_macro(name::Symbol) = startswith(String(name), '@')
@@ -69,7 +72,7 @@ the test item, or from what its run dispatched), past `through[k]` nodes of
 the graph of edges in other modules (specializations, not methods: two of
 one method count twice).  `queries` is what it asks of the method tables or
 the names of modules, which its dispatch does not show (`table_query`,
-`named_queries`).  `refs` and `implicit` are what its code and the code of
+`CodeNames`).  `refs` and `implicit` are what its code and the code of
 its snippets mean (`CodeNames`).
 """
 struct RecordedItem
@@ -166,7 +169,7 @@ function write_trace(path::AbstractString, t::Trace)
         foreach(b -> write_line(io, Tag.BINDING, field(b.mod), field(String(b.name)), field(b.owner)), t.bindings)
         for m in t.methods
             write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)), field(m.mod),
-                field(list(m.signature_names)), field(m.name))
+                field(list(m.signature_names)), field(m.name), m.own_callee)
         end
         write_line(io, Tag.LOADED, ids(t.loaded))
         write_line(io, Tag.LOADED_CALLS, ids(t.loaded_calls))
@@ -221,7 +224,7 @@ function read_trace(path::AbstractString)
             push!(bindings, Binding(unfield(f[2]), Symbol(unfield(f[3])), unfield(f[4])))
         elseif tag == Tag.METHOD
             push!(methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_list(unfield(f[6])),
-                unfield(f[7]), read_list(unfield(f[8])), unfield(f[9])))
+                unfield(f[7]), read_list(unfield(f[8])), unfield(f[9]), parse(Bool, f[10])))
         elseif tag == Tag.LOADED
             append!(loaded, read_ids(f[2]))
         elseif tag == Tag.LOADED_CALLS

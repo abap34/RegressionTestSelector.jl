@@ -54,16 +54,32 @@ text: a local variable is none of them, and a string is no name.
   code as a value.
 - `implicit`: the names that it finds through `using`, whose meaning an
   export changes (`f` of `!f(x)` under `using P`).
+- `queries`: what it asks of the method tables or the names of modules by
+  the globals that it means (`named_query`: `hasmethod` of `Base`, also by
+  another name) and by `@isdefined`, as recorded (`query_text`).
 
-`refs` is `[UNKNOWN_REFS]` when the code could not be read: then every
-change counts (`unknown_code`).
+When the code could not be read, `refs` is `[UNKNOWN_REFS]` and `queries`
+asks every class of question: every change counts (`unknown_code`).
 """
 struct CodeNames
     refs::Vector{String}
     implicit::Vector{String}
+    queries::Vector{String}
 end
 
-const UNKNOWN_NAMES = CodeNames([UNKNOWN_REFS], String[])
+const UNKNOWN_NAMES = CodeNames([UNKNOWN_REFS], String[],
+    sort!([query_text(class, UNKNOWN_REFS) for class in instances(QueryClass)]))
+
+# What `CodeNames` is collected in, for the package `t` in the world `world`.
+struct Meanings
+    t::Target
+    world::UInt
+    refs::Set{String}
+    implicit::Set{String}
+    queries::Set{String}
+end
+
+Meanings(t::Target) = Meanings(t, Base.get_world_counter(), Set{String}(), Set{String}(), Set{String}())
 
 """
     code_names(t, m, item) -> CodeNames
@@ -73,7 +89,7 @@ module `m` in which it ran (`CodeNames`): its body in a scope of its own, as
 `@testset` runs it, each statement of a snippet at the top of `m`.
 """
 function code_names(t::Target, m::Module, item::Item)
-    refs, implicit = Set{String}(), Set{String}()
+    found = Meanings(t)
     codes = Any[Expr(:let, Expr(:block), item.code)]
     for name in item.setup
         s = get(DECLARED_SNIPPETS, name, nothing)
@@ -81,24 +97,23 @@ function code_names(t::Target, m::Module, item::Item)
     end
     for ex in codes
         ex isa Union{Expr,Symbol} || continue
-        names!(refs, implicit, t, m, ex) || return UNKNOWN_NAMES
+        names!(found, m, ex) || return UNKNOWN_NAMES
     end
-    return CodeNames(sort!(collect(refs)), sort!(collect(implicit)))
+    return CodeNames(sort!(collect(found.refs)), sort!(collect(found.implicit)), sort!(collect(found.queries)))
 end
 
 # Adds what `ex` means in `m`; false when it cannot be read.
-function names!(refs::Set{String}, implicit::Set{String}, t::Target, m::Module, @nospecialize(ex))
+function names!(found::Meanings, m::Module, @nospecialize(ex))
     resolved, bindings = try
         resolved_syntax(m, ex)
     catch
         return false
     end
-    world = Base.get_world_counter()
     for b in bindings.info
         (b.kind === :global && b.mod !== nothing) || continue
-        global_names!(refs, implicit, t, GlobalRef(b.mod, Symbol(b.name)), world)
+        global_names!(found, GlobalRef(b.mod, Symbol(b.name)))
     end
-    value_names!(refs, implicit, t, bindings, resolved, world)
+    syntax_names!(found, bindings, resolved)
     return true
 end
 
@@ -113,32 +128,48 @@ function resolved_syntax(m::Module, @nospecialize(ex))
     return resolved, ctx.bindings
 end
 
-function global_names!(refs::Set{String}, implicit::Set{String}, t::Target, ref::GlobalRef, world::UInt)
-    kind = Base.binding_kind(Base.lookup_binding_partition(world, ref))
-    Base.is_some_implicit(kind) && push!(implicit, String(ref.name))
+function global_names!(found::Meanings, ref::GlobalRef)
+    kind = Base.binding_kind(Base.lookup_binding_partition(found.world, ref))
+    Base.is_some_implicit(kind) && push!(found.implicit, String(ref.name))
     isdefinedglobal(ref.mod, ref.name) || return
     owner = owner_ref(ref)
     owner === nothing && return
+    query = named_query(owner)
+    query === nothing || push!(found.queries, query)
     value = constant_of(owner.mod, owner.name)
     # A module is no global that a change of the package changes.
     value isa Module && return
-    own_module(t, owner.mod) && !made_up(owner.name) && push!(refs, string(owner.mod, '.', owner.name))
-    held_names!(refs, t, value)
+    own_module(found.t, owner.mod) && !made_up(owner.name) && push!(found.refs, string(owner.mod, '.', owner.name))
+    held_names!(found.refs, found.t, value)
     return
 end
 
-# Adds the values in `st` (what a macro wrote into the code) and the globals
-# that it reads of a module (`M.x`, which `getproperty` reads).
-function value_names!(refs::Set{String}, implicit::Set{String}, t::Target, bindings, st::Base.Syntax, world::UInt)
+# Adds what `st` holds besides its bindings: the values that a macro wrote
+# into the code, the globals that it reads of a module (`M.x`, which
+# `getproperty` reads), and `@isdefined`.
+function syntax_names!(found::Meanings, bindings, st::Base.Syntax)
     if st.head === :value
-        held_names!(refs, t, st.value)
+        value_names!(found, st.value)
+    elseif st.head === :isdefined
+        push!(found.queries, ISDEFINED_QUERY)
     elseif is_property(st)
         mod = module_of(bindings, st.children[2])
         name = st.children[3]
-        mod === nothing || name.head !== :symbol ||
-            global_names!(refs, implicit, t, GlobalRef(mod, Symbol(name.value::String)), world)
+        mod === nothing || name.head !== :symbol || global_names!(found, GlobalRef(mod, Symbol(name.value::String)))
     end
-    st.children === nothing || foreach(c -> value_names!(refs, implicit, t, bindings, c, world), st.children)
+    st.children === nothing || foreach(c -> syntax_names!(found, bindings, c), st.children)
+    return
+end
+
+# A value in the code: a type or function of the package, or a function or
+# type that asks a question (`MethodError`), by its name where it is defined.
+function value_names!(found::Meanings, @nospecialize(v))
+    held_names!(found.refs, found.t, v)
+    named = v isa DataType ? GlobalRef(v.name.module, v.name.name) :
+            v isa Function && isdefined(typeof(v), :instance) ? GlobalRef(parentmodule(v), nameof(v)) : nothing
+    named === nothing && return
+    query = named_query(named)
+    query === nothing || push!(found.queries, query)
     return
 end
 

@@ -29,7 +29,7 @@ query_text(class::QueryClass, what::AbstractString) = string(QUERY_CLASS_TEXT[cl
 
 # What separates, in a question that the closure of a test item reached
 # (`table_query`), the method that asks it from what it calls; a question
-# that its code names (`named_queries`) is the name alone.
+# that its code means (`named_query`) is the name alone.
 const QUERY_CALLS_MARK = " calls "
 reached_query(q::AbstractString) = occursin(QUERY_CALLS_MARK, q)
 
@@ -52,15 +52,35 @@ const TABLE_QUERY_BUILTINS = Dict(:applicable => SOME_METHODS)
 # (`Base.visit(f, Core.methodtable)`).
 const METHOD_TABLE = GlobalRef(Core, :methodtable)
 
-# The names that ask such a question in the code of a test item, by class:
-# the builtins, which leave no dispatch to follow, the functions, and the
-# exception of a call that no method matches.
-const TABLE_QUERY_NAMES = Dict(:detect_ambiguities => WHOLE_TABLE, :detect_unbound_args => WHOLE_TABLE,
-    :methodswith => WHOLE_TABLE, :applicable => SOME_METHODS, :hasmethod => SOME_METHODS, :methods => SOME_METHODS,
-    :which => SOME_METHODS, Symbol("@which") => SOME_METHODS, :isambiguous => SOME_METHODS,
-    :MethodError => SOME_METHODS, :isdefined => MODULE_NAMES, Symbol("@isdefined") => MODULE_NAMES,
-    :isdefinedglobal => MODULE_NAMES, :names => MODULE_NAMES, :isexported => MODULE_NAMES, :ispublic => MODULE_NAMES,
-    :isconst => MODULE_NAMES, :subtypes => MODULE_NAMES)
+# The globals that ask such a question when the code of a test item means
+# them (`CodeNames`), by the package that defines them and their name, by
+# class: the builtins, which leave no dispatch to follow, the functions, and
+# the exception of a call that no method matches.
+const INTERACTIVE_UTILS = Base.PkgId(Base.UUID("b77e0a4c-d291-57a0-90e8-8db25a27a240"), "InteractiveUtils")
+const TABLE_QUERY_GLOBALS = Dict{Tuple{Base.PkgId,Symbol},QueryClass}(
+    (Base.PkgId(Test), :detect_ambiguities) => WHOLE_TABLE, (Base.PkgId(Test), :detect_unbound_args) => WHOLE_TABLE,
+    (INTERACTIVE_UTILS, :methodswith) => WHOLE_TABLE,
+    (Base.PkgId(Core), :applicable) => SOME_METHODS, (Base.PkgId(Base), :hasmethod) => SOME_METHODS,
+    (Base.PkgId(Base), :methods) => SOME_METHODS, (Base.PkgId(Base), :which) => SOME_METHODS,
+    (Base.PkgId(Base), :isambiguous) => SOME_METHODS, (Base.PkgId(Core), :MethodError) => SOME_METHODS,
+    (Base.PkgId(Core), :isdefined) => MODULE_NAMES, (Base.PkgId(Core), :isdefinedglobal) => MODULE_NAMES,
+    (Base.PkgId(Base), :names) => MODULE_NAMES, (Base.PkgId(Base), :isexported) => MODULE_NAMES,
+    (Base.PkgId(Base), :ispublic) => MODULE_NAMES, (Base.PkgId(Base), :isconst) => MODULE_NAMES,
+    (INTERACTIVE_UTILS, :subtypes) => MODULE_NAMES)
+
+# What `@isdefined x` asks, which lowering writes as a form of its own.
+const ISDEFINED_QUERY = query_text(MODULE_NAMES, "@isdefined")
+
+"""
+    named_query(owner) -> Union{Nothing,String}
+
+The question that code asks by the global `owner` (`TABLE_QUERY_GLOBALS`),
+as recorded (`query_text`), or nothing.
+"""
+function named_query(owner::GlobalRef)
+    class = get(TABLE_QUERY_GLOBALS, (Base.PkgId(Base.moduleroot(owner.mod)), owner.name), nothing)
+    return class === nothing ? nothing : query_text(class, String(owner.name))
+end
 
 # The symbol of the function that a `:foreigncall` calls, or nothing: lowered
 # code writes `ccall(:name, ...)` as `(:name,)`, and `(:name, lib)` with a library.
@@ -115,28 +135,3 @@ function table_query(t::Target, m::Method)
     end
 end
 
-"""
-    named_queries(code) -> Vector{String}
-
-The questions that the code `code` (an expression, or its text) asks by the
-names of `TABLE_QUERY_NAMES`, as recorded (`query_text`), sorted.
-"""
-function named_queries(@nospecialize(code))
-    found = Set{Symbol}()
-    query_names!(found, code isa AbstractString ? Meta.parseall(code) : code)
-    return sort!([query_text(TABLE_QUERY_NAMES[x], String(x)) for x in found])
-end
-
-function query_names!(found::Set{Symbol}, @nospecialize(x))
-    if x isa Symbol
-        haskey(TABLE_QUERY_NAMES, x) && push!(found, x)
-    elseif Meta.isexpr(x, :., 2) && x.args[2] isa QuoteNode
-        # A qualified name (`Test.detect_ambiguities`); also the field of a
-        # value (`x.names`), which is counted as well.
-        query_names!(found, x.args[1])
-        query_names!(found, x.args[2].value)
-    elseif x isa Expr
-        foreach(a -> query_names!(found, a), x.args)
-    end
-    return found
-end

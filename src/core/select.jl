@@ -117,6 +117,19 @@ function touched(trace::Trace, types::TypeChanges)
 end
 
 """
+    AddedOrGone
+
+A method that was added or is gone since the recording: its key, the types
+and functions of the package that its signature names (`type_names`), and
+whether it is a method of a function or type of the package (`own_callee`).
+"""
+struct AddedOrGone
+    key::String
+    names::Vector{String}
+    own_callee::Bool
+end
+
+"""
     Changes
 
 Everything that changed since the recording that a test item may depend on:
@@ -133,13 +146,10 @@ struct Changes
     reached::Set{Int}
     touched::Touched
     exported::Vector{String}
-    # The methods added or gone, by key, each with the names of the types
-    # and functions of the package that it names (`type_names`): what
-    # changes the answers to the questions of `table_query` and
-    # `named_queries` with `exported` (see `QueryClass`).
-    added_or_gone::Vector{Pair{String,Vector{String}}}
-    # The names of the top modules of the package (`own_module_names`).
-    package::Vector{String}
+    # The methods added or gone, by key: what changes the answers to the
+    # questions of the method tables, as `exported` changes those of the
+    # names of modules (`QueryClass`).
+    added_or_gone::Vector{AddedOrGone}
     # The extensions whose code that ran when they loaded may have called a
     # method that changed (`extensions_with_load_code`), when one did.
     extension_load::Vector{String}
@@ -153,7 +163,7 @@ end
 A change that the selection does not follow, for `reason`: every test item runs.
 """
 unfollowed(reason::String) = Changes(reason, TypeChanges(), MethodChanges(Set{Int}(), Pair{String,Method}[]), Set{Int}(),
-    Touched(), String[], Pair{String,Vector{String}}[], String[], String[], false)
+    Touched(), String[], AddedOrGone[], String[], false)
 
 # Why the test item runs, or "".
 function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code::String, c::Changes)
@@ -198,13 +208,12 @@ function run_all_reason(trace::Trace, t::Target)
     return nothing
 end
 
-# The methods added or gone since the recording, by key, with the types and
-# functions of the package that the signature of each names (`type_names`).
+# The methods added or gone since the recording, by key.
 function added_or_gone(trace::Trace, t::Target, methods::MethodChanges, by_key::Dict{String,Vector{Method}})
-    added = Pair{String,Vector{String}}[key => type_names(t, m.sig) for (key, m) in methods.added]
-    gone = Pair{String,Vector{String}}[trace.methods[id].key => trace.methods[id].signature_names
-                                       for id in methods.changed if !haskey(by_key, trace.methods[id].key)]
-    return sort!([added; gone]; by=first)
+    added = AddedOrGone[AddedOrGone(key, type_names(t, m.sig), own_callee(t, m.sig)) for (key, m) in methods.added]
+    gone = AddedOrGone[AddedOrGone(r.key, r.signature_names, r.own_callee)
+                       for r in (trace.methods[id] for id in methods.changed) if !haskey(by_key, r.key)]
+    return sort!([added; gone]; by=a -> a.key)
 end
 
 # Whether the test item names `name` (`Module.name`) of the package: its code
@@ -243,15 +252,15 @@ function asked_why(trace::Trace, r::RecordedItem, c::Changes)
         class = query_class(q)
         if class == WHOLE_TABLE
             isempty(c.added_or_gone) && continue
-            return string("it asks of ", q, ", and a method was added or is gone: ", call_text(first(first(c.added_or_gone))))
+            return string("it asks of ", q, ", and a method was added or is gone: ", call_text(first(c.added_or_gone).key))
         elseif class == SOME_METHODS
-            for (key, names) in c.added_or_gone
+            for a in c.added_or_gone
                 # What code of Base asks of the methods is about functions of
                 # Base, for the types of the values of the test item: a method
                 # of a function of the package answers none of it.
-                reached_query(q) && own_callee(key, c.package) && continue
-                any(name -> names_in_item(trace, r, name), names) || continue
-                return string("it asks of ", q, ", and a method that it may ask about was added or is gone: ", call_text(key))
+                reached_query(q) && a.own_callee && continue
+                any(name -> names_in_item(trace, r, name), a.names) || continue
+                return string("it asks of ", q, ", and a method that it may ask about was added or is gone: ", call_text(a.key))
             end
         elseif class == MODULE_NAMES
             isempty(c.exported) && continue
@@ -268,27 +277,18 @@ function asked_why(trace::Trace, r::RecordedItem, c::Changes)
 end
 
 """
-    recorded_always_involved(t, reader, key) -> Bool
+    recorded_always_involved(t, reader, r) -> Bool
 
-Whether every call of the recorded method named `key`, which is gone, involves
-a type of the package (`always_involved`): its signature read here, where a
-part that no longer exists is any type, or else its callee, which the text
-of `key` names as a function or type of a module of the package.
+Whether every call of the recorded method `r`, which is gone, involves a
+type of the package (`always_involved`): its signature read here, where a
+part that no longer exists is any type, or else its callee, a function or
+type of the package when it was recorded (`own_callee`).
 """
-function recorded_always_involved(t::Target, reader::TypeReader, key::String)
-    sig = read_type(reader, key)
+function recorded_always_involved(t::Target, reader::TypeReader, r::RecordedMethod)
+    sig = read_type(reader, r.key)
     sig !== nothing && always_involved(t, sig) && return true
-    return own_callee(key, own_module_names(t))
+    return r.own_callee
 end
-
-# Whether the text `key` of a signature calls a function or type of one of
-# the modules `names` of the package.
-own_callee(key::AbstractString, names::Vector{String}) =
-    any(name -> any(prefix -> startswith(key, string(prefix, name, '.')), CALLEE_PREFIXES), names)
-
-# How the text of a signature begins before the name of its callee: a
-# function, a type, or a callable object.
-const CALLEE_PREFIXES = ("Tuple{typeof(", "Tuple{Type{", "Tuple{")
 
 """
     macro_reason(trace, methods, by_key, now) -> Union{Nothing,String}
@@ -386,7 +386,8 @@ function changes_since(trace::Trace, t::Target)
         id in pending && continue
         key = trace.methods[id].key
         current = get(by_key, key, nothing)
-        piracy = current === nothing ? !recorded_always_involved(t, reader, key) : !always_involved(t, only(current).sig)
+        piracy = current === nothing ? !recorded_always_involved(t, reader, trace.methods[id]) :
+                 !always_involved(t, only(current).sig)
         piracy || continue
         return unfollowed("a method that can be called without a type of the package changed or is gone: " *
                           call_text(key))
@@ -407,7 +408,6 @@ function changes_since(trace::Trace, t::Target)
     end
     exported = changed_exports(trace, now)
     return Changes(nothing, types, methods, reached, touch, exported, added_or_gone(trace, t, methods, by_key),
-        own_module_names(t),
         isempty(methods.changed) && isempty(methods.added) && isempty(constants) ? String[] : extensions_with_load_code(t, now),
         exports_alias(t, exported))
 end

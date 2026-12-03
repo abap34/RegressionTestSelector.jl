@@ -27,8 +27,18 @@ end
         "RegressionTestSelector.Trace", "RegressionTestSelector.read_trace"]
     # Found through `using`, which an export changes; not what is imported by name.
     @test "sum" in n.implicit && !("read_trace" in n.implicit) && !("D" in n.implicit) && !("S" in n.implicit)
-    # Code whose macro cannot be expanded means every name.
+    # What it asks of the method tables and the names of modules, by the
+    # functions that it means, not by their names.
+    asks(code) = meant(code).queries
+    @test asks(:(@test hasmethod(read_trace, Tuple{String}))) == ["methods: hasmethod"]
+    @test asks(:(@test_throws MethodError read_trace(1))) == ["methods: MethodError"]
+    @test asks(:(@test Base.isexported(RegressionTestSelector, :Item))) == ["names: isexported"]
+    @test asks(:(@isdefined S)) == ["names: @isdefined"]
+    @test asks(:(m = Base.methods; m(sum))) == ["methods: methods"]     # by another name
+    @test isempty(asks(:(methods = 1; x = (names = 2,); x.names)))    # a local variable, a field
+    # Code whose macro cannot be expanded means every name and asks every question.
     @test meant(:(@broken)).refs == [R.UNKNOWN_REFS]
+    @test length(meant(:(@broken)).queries) == length(instances(R.QueryClass))
     local_only = meant(:(x = 1))
     @test isempty(local_only.refs) && isempty(local_only.implicit)
 end

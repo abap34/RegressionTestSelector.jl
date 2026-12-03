@@ -20,7 +20,7 @@ end
             ["Pkg.T", "Pkg.f"], "f"),
         R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10, [R.UNKNOWN_REFS]),
         R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, String[], "Pkg",
-            String[], "@m")]
+            String[], "@m", true)]
     signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}", ["Pkg.T", "Pkg.f"]),
         R.RecordedSignature(R.CONSTRUCTOR, "Type{Pkg.T}", "Tuple{Type{Pkg.T}, Int64}")]
     items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
@@ -44,8 +44,8 @@ end
         @test [(d.kind, d.file, d.mod, d.name, d.text, d.qualified) for d in back.definitions] ==
               [(d.kind, d.file, d.mod, d.name, d.text, d.qualified) for d in definitions]
         @test [(b.mod, b.name, b.owner) for b in back.bindings] == [(b.mod, b.name, b.owner) for b in bindings]
-        @test [(m.key, m.digest, m.file, m.line, m.refs, m.mod, m.signature_names, m.name) for m in back.methods] ==
-              [(m.key, m.digest, m.file, m.line, m.refs, m.mod, m.signature_names, m.name) for m in methods]
+        @test [(m.key, m.digest, m.file, m.line, m.refs, m.mod, m.signature_names, m.name, m.own_callee) for m in back.methods] ==
+              [(m.key, m.digest, m.file, m.line, m.refs, m.mod, m.signature_names, m.name, m.own_callee) for m in methods]
         @test back.loaded == [2]
         @test back.loaded_calls == [1]
         @test back.assume == (R.ASSUME_WORKLOADS,)

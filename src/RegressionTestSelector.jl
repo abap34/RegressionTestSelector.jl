@@ -39,10 +39,10 @@ include("core/run.jl")
 # generated functions, and the edges of the compiled code.
 include("core/package.jl")
 include("core/texts.jl")
-include("core/names.jl")
 include("core/cache.jl")
 include("core/generated.jl")
 include("core/queries.jl")
+include("core/names.jl")
 include("core/flows.jl")
 include("core/edges.jl")
 
