@@ -1,10 +1,12 @@
 @testitem "the module of a test item names it" setup=[Package] begin
-    m = Module(Symbol(R.ITEM_MODULE_PREFIX, "a test item"))
+    m = R.empty_item_module("a test item")
     @test R.item_name(m) == "a test item"
     inner = Core.eval(m, :(module Inner end))
     @test R.item_name(inner) == "a test item"
     @test R.item_name(Main) === nothing && R.item_name(Base.Iterators) === nothing
     @test R.item_name(Core.eval(Main, :(module NotAnItem end))) === nothing
+    # A module named as one, but not made for a test item, is not one.
+    @test R.item_name(Module(Symbol(R.ITEM_MODULE_PREFIX, "a test item"))) === nothing
 end
 
 @testitem "the globals that hold state" setup=[Package] begin
@@ -76,7 +78,7 @@ end
             reset()
         end
         """))
-    mi = Module(Symbol(R.ITEM_MODULE_PREFIX, "a"))
+    mi = R.empty_item_module("a")
     Core.eval(mi, :(using Test))
     Core.eval(mi, :(const Uses = $m))
     u = Base.invokelatest(R.item_uses, item, mi)
@@ -111,7 +113,7 @@ end
     codes = ("a" => "P.UNIT[] = :cm", "b" => "y = P.UNIT[]", "c" => "P.LIMIT[] = 2; P.UNIT[] = :m",
         "d" => "P.LIMIT[] + P.N")
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Meta.parse("begin $code end")) for (n, code) in codes]
-    modules = [Module(Symbol(R.ITEM_MODULE_PREFIX, n)) for (n, _) in codes]
+    modules = [R.empty_item_module(n) for (n, _) in codes]
     foreach(m -> Core.eval(m, :(const P = $p)), modules)
     a = modules[1]
     Core.eval(a, Meta.parseall("struct Unit end\ndescribe(::Unit) = \"unit\""))

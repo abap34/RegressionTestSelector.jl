@@ -97,13 +97,12 @@ or nothing when it is not code of a test item.
 """
 function item_name(mod::Module)
     while true
+        name = get(ITEM_MODULES, mod, nothing)
+        name === nothing || return name
         parent = parentmodule(mod)
         parent === mod && return nothing
-        parent === Main && break
         mod = parent
     end
-    name = String(nameof(mod))
-    return startswith(name, ITEM_MODULE_PREFIX) ? name[(ncodeunits(ITEM_MODULE_PREFIX) + 1):end] : nothing
 end
 
 # Calls `f` with every data type of the type `T`, its parameters among them.

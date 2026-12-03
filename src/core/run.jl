@@ -38,16 +38,27 @@ function evaluate_setup(m::Module, item::Item)
     end
 end
 
+# The modules of the test items of this process (`item_module`), with the
+# names of their test items.
+const ITEM_MODULES = IdDict{Module,String}()
+
+# A new empty module for the test item named `name`.
+function empty_item_module(name::String)
+    # A module binds its own name, so the name of the test item, which the
+    # tests may use for something else, is not its name.  The
+    # name is the same in every run: signatures can mention its types.
+    m = Module(Symbol(ITEM_MODULE_PREFIX, name))
+    ITEM_MODULES[m] = name
+    return m
+end
+
 """
     item_module(item, package) -> Module
 
 A new module for `item` to run in, which uses `Test` and `package`.
 """
 function item_module(item::Item, package::Module)
-    # A module binds its own name, so the name of the test item, which the
-    # tests may use for something else, is not its name.  The
-    # name is the same in every run: signatures can mention its types.
-    m = Module(Symbol(ITEM_MODULE_PREFIX, item.name))
+    m = empty_item_module(item.name)
     Core.eval(m, :(using Test))
     Core.eval(m, using_package(package))
     return m
