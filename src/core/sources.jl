@@ -391,7 +391,7 @@ function collect!(s::Sources, file::String, scope::Scope, @nospecialize(ex))
         # docstring of the module is left out.
         def = without_doc(ex)::Expr
         name = def.args[2]::Symbol
-        push!(s.definitions, other_definition(file, scope, string(def.args[1] ? "module " : "baremodule ", name), Symbol[]))
+        push!(s.definitions, other_definition(file, scope, module_header(def.args[1], name), Symbol[]))
         collect!(s, file, inner(scope, name), def.args[3])
     elseif calls_macro(ex, s.shadowed)
         # A macro of the package with the name of one that the classification
@@ -404,6 +404,11 @@ function collect!(s::Sources, file::String, scope::Scope, @nospecialize(ex))
     end
     return s
 end
+
+# The text of the definition of a module, which is its header alone.
+const MODULE_HEADERS = Dict(true => "module ", false => "baremodule ")
+module_header(regular::Bool, name::Symbol) = string(MODULE_HEADERS[regular], name)
+is_module_header(d::Definition) = d.kind == OTHER_KIND && any(h -> d.text == h * last(split(d.text)), values(MODULE_HEADERS))
 
 function collect_statement!(s::Sources, file::String, scope::Scope, @nospecialize(def))
     if is_import(def)

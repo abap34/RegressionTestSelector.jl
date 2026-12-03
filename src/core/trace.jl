@@ -1,4 +1,4 @@
-const TRACE_VERSION = "5"
+const TRACE_VERSION = "6"
 
 module Tag
 const VERSION = "V"
@@ -11,6 +11,7 @@ const LOADED = "L"
 const LOADED_CALLS = "C"
 const ASSUMPTIONS = "A"
 const DEPENDENTS = "U"
+const EXTENSION = "X"
 const SIGNATURE = "S"
 const SNIPPET = "N"
 const ITEM = "I"
@@ -33,8 +34,8 @@ end
     RecordedMethod
 
 A method of the package in the recorded run: its name (the text of its
-signature), the digest of its code, where it is defined, and what its code
-reads besides functions (`value_refs`).
+signature), the digest of its code, where it is defined, what its code
+reads besides functions (`value_refs`), and its module.
 """
 struct RecordedMethod
     key::String
@@ -42,7 +43,12 @@ struct RecordedMethod
     file::String
     line::Int
     refs::Vector{String}
+    # The module of the method (`Pkg.Inner`, `PkgExt`).
+    mod::String
 end
+
+RecordedMethod(key::String, digest::String, file::String, line::Int, refs::Vector{String}) =
+    RecordedMethod(key, digest, file, line, refs, "")
 
 """
     RecordedItem
@@ -94,6 +100,8 @@ struct Trace
     assume::Tuple{Vararg{Assumption}}
     # The packages that depend on the package and that the tests loaded (`dependents`).
     dependents::Vector{String}
+    # The extensions of the package, each with a digest of its files (`extension_digests`).
+    extensions::Vector{Pair{String,String}}
 end
 
 field(s::AbstractString) = replace(s, '\\' => "\\\\", '\t' => "\\t", '\n' => "\\n")
@@ -126,6 +134,7 @@ function write_trace(path::AbstractString, t::Trace)
         write_line(io, Tag.JULIA, field(t.julia))
         write_line(io, Tag.ASSUMPTIONS, assumptions_text(t.assume))
         write_line(io, Tag.DEPENDENTS, field(list(t.dependents)))
+        foreach(((name, d),) -> write_line(io, Tag.EXTENSION, field(name), d), t.extensions)
         foreach(e -> write_line(io, Tag.ENVIRONMENT, field(e)), t.environment)
         for d in t.definitions
             write_line(io, Tag.DEFINITION, Int(d.kind), field(d.file), field(d.mod), field(String(d.name)),
@@ -133,7 +142,7 @@ function write_trace(path::AbstractString, t::Trace)
         end
         foreach(b -> write_line(io, Tag.BINDING, field(b.mod), field(String(b.name)), field(b.owner)), t.bindings)
         for m in t.methods
-            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)))
+            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)), field(m.mod))
         end
         write_line(io, Tag.LOADED, ids(t.loaded))
         write_line(io, Tag.LOADED_CALLS, ids(t.loaded_calls))
@@ -162,6 +171,7 @@ function read_trace(path::AbstractString)
     julia = ""
     assume = ()
     users = String[]
+    extensions = Pair{String,String}[]
     environment, definitions, bindings = String[], Definition[], Binding[]
     methods, loaded, loaded_calls, signatures = RecordedMethod[], Int[], Int[], RecordedSignature[]
     snippets, items, timing = Dict{Symbol,String}(), RecordedItem[], Pair{String,Float64}[]
@@ -176,6 +186,8 @@ function read_trace(path::AbstractString)
             assume = parse_assumptions(f[2])
         elseif tag == Tag.DEPENDENTS
             append!(users, read_list(unfield(f[2])))
+        elseif tag == Tag.EXTENSION
+            push!(extensions, unfield(f[2]) => String(f[3]))
         elseif tag == Tag.ENVIRONMENT
             push!(environment, unfield(f[2]))
         elseif tag == Tag.DEFINITION
@@ -184,7 +196,8 @@ function read_trace(path::AbstractString)
         elseif tag == Tag.BINDING
             push!(bindings, Binding(unfield(f[2]), Symbol(unfield(f[3])), unfield(f[4])))
         elseif tag == Tag.METHOD
-            push!(methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_list(unfield(f[6]))))
+            push!(methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_list(unfield(f[6])),
+                unfield(f[7])))
         elseif tag == Tag.LOADED
             append!(loaded, read_ids(f[2]))
         elseif tag == Tag.LOADED_CALLS
@@ -205,7 +218,7 @@ function read_trace(path::AbstractString)
         end
     end
     return Trace(julia, environment, definitions, bindings, methods, loaded, loaded_calls, signatures, snippets, items,
-        timing, assume, users)
+        timing, assume, users, extensions)
 end
 
 """

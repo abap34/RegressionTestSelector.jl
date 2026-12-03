@@ -89,7 +89,7 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
     recorded = timed("digesting the methods") do
         RecordedMethod[RecordedMethod(method_key(names, m), get(() -> method_digest(names, m), r.digests, m),
-                           String(m.file), m.line, value_refs(t, m)) for m in methods]
+                           String(m.file), m.line, value_refs(t, m), string(m.module)) for m in methods]
     end
     # Each type is named once; two types with the same text are one signature.
     signatures = RecordedSignature[]
@@ -124,5 +124,5 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
     loaded_calls = sort!(unique!(Int[recorded_signature_id(s) for s in loaded.signatures]))
     return Trace(julia_version(), r.environment, r.definitions, r.bindings, recorded, loaded_methods, loaded_calls,
-        signatures, snippets, recorded_items, timing, r.assume, dependents(t))
+        signatures, snippets, recorded_items, timing, r.assume, dependents(t), extension_digests(t))
 end

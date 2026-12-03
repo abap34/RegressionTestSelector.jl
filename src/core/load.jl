@@ -105,6 +105,143 @@ function dependents(t::Target)
     return sort!([id.name for id in found])
 end
 
+# ------------------------------------------------------------ extensions
+#
+# An extension of the package loads when a test item loads the package that
+# it extends: its methods are not there when the selection is made, before
+# the test items run.  Its files tell whether they changed.
+
+const EXTENSION_DIRECTORY = "ext"
+
+# The files of the extension `name` of the package in `dir`: `ext/<name>.jl`,
+# or the files under `ext/<name>/`, sorted.
+function extension_files(dir::AbstractString, name::AbstractString)
+    files = String[]
+    file = joinpath(dir, EXTENSION_DIRECTORY, name * ".jl")
+    isfile(file) && push!(files, file)
+    folder = joinpath(dir, EXTENSION_DIRECTORY, name)
+    if isdir(folder)
+        for (root, _, names) in walkdir(folder), f in names
+            push!(files, joinpath(root, f))
+        end
+    end
+    return sort!(files)
+end
+
+extension_digest(dir::AbstractString, name::AbstractString) =
+    digest(join((string(relpath(f, dir), '\0', read(f, String)) for f in extension_files(dir, name)), '\0'))
+
+"""
+    extension_digests(t) -> Vector{Pair{String,String}}
+
+The extensions of the package (`own_module_names`), each with a digest of
+its files.
+"""
+extension_digests(t::Target) = [name => extension_digest(t.dir, name) for name in own_module_names(t)[2:end]]
+
+"""
+    extension_of(file, names) -> Union{Nothing,String}
+
+The extension, of `names`, whose file `file` (of a recorded method) is, or
+nothing.
+"""
+function extension_of(file::AbstractString, names)
+    for name in names
+        occursin(string('/', EXTENSION_DIRECTORY, '/', name, ".jl"), file) && return String(name)
+        occursin(string('/', EXTENSION_DIRECTORY, '/', name, '/'), file) && return String(name)
+    end
+    return nothing
+end
+
+# The extension among `names` that the recorded method `r` is of: by its
+# file, else by its module, else by its key, which names a function or type
+# of the extension (a method that a macro of another package wrote there,
+# with its own file: `Makie.@recipe`, `ChainRulesCore.@scalar_rule`), or
+# nothing.
+function extension_of(r::RecordedMethod, names)
+    name = extension_of(r.file, names)
+    name === nothing || return name
+    root = first(split(r.mod, '.'))
+    for n in names
+        root == n && return String(n)
+    end
+    for n in names
+        occursin(Regex(string("(?<![A-Za-z0-9_])", n, "\\.")), r.key) && return String(n)
+    end
+    return nothing
+end
+
+"""
+    extensions_with_load_code(t, now) -> Vector{String}
+
+The extensions of the package whose files hold top-level code that is not
+a method (`OTHER_KIND` among the definitions `now`, but the header of a
+module and code that calls Base alone, `calls_base_alone`): code that ran
+when the extension was precompiled, in another process, which may have
+called methods of the package and kept what they returned.
+"""
+function extensions_with_load_code(t::Target, now::Vector{Definition})
+    extensions = own_module_names(t)[2:end]
+    found = Set{String}()
+    for d in now
+        (d.kind == OTHER_KIND && !is_module_header(d) && !calls_base_alone(d, imported_names(now, d.file))) || continue
+        name = extension_of('/' * d.file, extensions)
+        name === nothing || push!(found, name)
+    end
+    return sort!(collect(found))
+end
+
+# The names of Base that run other code that the statement does not name.
+const RUNS_OTHER_CODE = (:include, :include_string, :eval, :invokelatest, :invoke, :invoke_in_world, :getproperty,
+    :getglobal, :getfield)
+
+# The names that the imports of the file `file` name (`using P: parse`), or
+# nothing when the text of one does not parse.
+function imported_names(now::Vector{Definition}, file::AbstractString)
+    names = Set{Symbol}()
+    for d in now
+        (d.kind == IMPORT_KIND && d.file == file) || continue
+        ex = parsed_text(d.text)
+        ex === nothing && return nothing
+        union!(names, all_symbols(ex))
+    end
+    return names
+end
+
+"""
+    calls_base_alone(d, imported) -> Bool
+
+Whether the top-level statement of `d` names, besides the constant that it
+defines, only names of Base and Core that its file does not import from
+elsewhere (`imported`), and no macro (`const N = Symbol("name")`): it calls
+no code of the package, which it could reach only through a method of the
+package for types of Base alone (type piracy, whose change runs every test
+item).
+"""
+function calls_base_alone(d::Definition, imported::Union{Nothing,Set{Symbol}})
+    imported === nothing && return false
+    ex = parsed_text(d.text)
+    ex === nothing && return false
+    defined = defined_constant(ex)
+    return all(d.uses) do name
+        name === defined && return true
+        startswith(String(name), '@') && return false
+        (name in RUNS_OTHER_CODE || name in imported) && return false
+        return isdefinedglobal(Base, name) || isdefinedglobal(Core, name)
+    end
+end
+
+"""
+    unloaded_extensions(trace, t) -> Dict{String,Bool}
+
+The extensions of the recording that are not loaded now, each with whether
+its files changed since.
+"""
+function unloaded_extensions(trace::Trace, t::Target)
+    return Dict(name => extension_digest(t.dir, name) != recorded for (name, recorded) in trace.extensions
+                if Base.get_extension(t.root, Symbol(name)) === nothing)
+end
+
 # PrecompileTools runs the workloads of a package (`@compile_workload`,
 # `@setup_workload`) only while it is precompiled, and not at all when the
 # preference `precompile_workload` of the package is false.

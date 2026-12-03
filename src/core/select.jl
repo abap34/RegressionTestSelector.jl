@@ -130,6 +130,9 @@ struct Changes
     touched::Touched
     exported::Vector{String}
     exports::Union{Nothing,Regex}
+    # The extensions whose code that ran when they loaded may have called a
+    # method that changed (`extensions_with_load_code`), when one did.
+    extension_load::Vector{String}
 end
 
 """
@@ -138,7 +141,7 @@ end
 A change that the selection does not follow, for `reason`: every test item runs.
 """
 unfollowed(reason::String) = Changes(reason, TypeChanges(), MethodChanges(Set{Int}(), Pair{String,Method}[]), Set{Int}(),
-    Touched(), String[], nothing)
+    Touched(), String[], nothing, String[])
 
 # Why the test item runs, or "".
 function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code::String, c::Changes)
@@ -146,6 +149,11 @@ function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code
     code == item_code(trace, r) || return "its code changed"
     passed(r.outcome) || return "failed in the recorded run"
     item.noskip && return "@noskip"
+    if !isempty(c.extension_load)
+        i = findfirst(id -> extension_of(trace.methods[id], c.extension_load) !== nothing, r.methods)
+        i === nothing || return string("uses the extension ", extension_of(trace.methods[r.methods[i]], c.extension_load),
+            ", whose code that ran when it loaded may have called a method that changed")
+    end
     i = findfirst(in(c.methods.changed), r.methods)
     if i !== nothing
         m = trace.methods[r.methods[i]]
@@ -204,6 +212,17 @@ function changes_since(trace::Trace, t::Target)
     clash = findfirst(ms -> length(ms) > 1, by_key)
     clash === nothing || return unfollowed("two methods of the package have the signature $clash")
     methods = method_changes(trace, names, Dict(key => only(ms) for (key, ms) in by_key))
+    # A method of an extension that is not loaded yet is not gone: unchanged
+    # when the files of the extension are, else changed, and no piracy below.
+    unloaded = unloaded_extensions(trace, t)
+    pending = Set{Int}()
+    for id in collect(methods.changed)
+        r = trace.methods[id]
+        haskey(by_key, r.key) && continue
+        name = extension_of(r, keys(unloaded))
+        name === nothing && continue
+        unloaded[name] ? push!(pending, id) : delete!(methods.changed, id)
+    end
     # A changed constant reaches the test items as a changed type does.
     touch = touched(trace, TypeChanges(types.changed, union(types.names, constants), nothing))
     for id in trace.loaded
@@ -228,7 +247,8 @@ function changes_since(trace::Trace, t::Target)
                           call_text(trace.signatures[id].text))
     end
     exported = changed_exports(trace, now)
-    return Changes(nothing, types, methods, reached, touch, exported, isempty(exported) ? nothing : names_pattern(exported, false))
+    return Changes(nothing, types, methods, reached, touch, exported, isempty(exported) ? nothing : names_pattern(exported, false),
+        isempty(methods.changed) && isempty(methods.added) && isempty(constants) ? String[] : extensions_with_load_code(t, now))
 end
 
 """
