@@ -2,19 +2,17 @@
     const CLI = R.CLI
     options(args...) = CLI.JobOptions(collect(String, args))
     # Options of a job of the package in `dir`.
-    job_options(dir; record=CLI.RECORD_AUTO, default_branch="", assume=()) =
-        CLI.JobOptions(dir, record, default_branch, String[], assume)
+    job_options(dir; default_branch="", assume=()) = CLI.JobOptions(dir, default_branch, String[], assume)
 end
 
 @testitem "the options of a job" setup=[Package, Command] begin
     o = options("ci", "pkg")
     @test o.pkgdir == abspath("pkg")
-    @test o.record == CLI.RECORD_AUTO && o.default_branch == "" && o.ignore == String[] && o.assume == ()
-    o = options("ci", "--ignore=docs/**", "/tmp/pkg", "--record=always", "--ignore=*.md", "--default-branch=main")
+    @test o.default_branch == "" && o.ignore == String[] && o.assume == ()
+    o = options("ci", "--ignore=docs/**", "/tmp/pkg", "--ignore=*.md", "--default-branch=main")
     @test o.pkgdir == "/tmp/pkg"
-    @test o.record == CLI.RECORD_ALWAYS && o.default_branch == "main"
+    @test o.default_branch == "main"
     @test o.ignore == ["docs/**", "*.md"]
-    @test options("ci", "pkg", "--record=never").record == CLI.RECORD_NEVER
     # A pattern may hold `=`.
     @test options("ci", "pkg", "--ignore=a=b").ignore == ["a=b"]
     # GitHub Actions gives no default branch in the event of a scheduled run.
@@ -28,8 +26,9 @@ end
         ["ci"] => "give one package directory",
         ["ci", "a", "b"] => "give one package directory",
         ["ci", "pkg", "--ignore="] => "--ignore needs a pattern",
-        ["ci", "pkg", "--record=sometimes"] => "--record is one of auto, always, never",
-        ["ci", "pkg", "--record=always", "--record=never"] => "--record is given twice",
+        ["ci", "pkg", "--default-branch=main", "--default-branch=dev"] => "--default-branch is given twice",
+        # When a job records is not an option.
+        ["ci", "pkg", "--record=always"] => "unknown option --record",
         ["ci", "pkg", "--recording=rec"] => "unknown option --recording",
         ["ci", "pkg", "--assume=everything"] => "--assume is a list of dependents, macros, workloads",
         ["ci", "pkg", "--keep=1"] => "unknown option --keep",
@@ -43,24 +42,24 @@ end
         @test err isa ArgumentError
         @test err !== nothing && occursin(problem, err.msg) && occursin("usage:", err.msg)
     end
-    for args in ([], ["prefix"], ["prefix", "--key"], ["prefix", "--key=a", "--key=b"], ["prefix", "key=a"])
-        @test_throws "give the key" CLI.prefix_key(collect(String, args))
+    for (args, problem) in ([] => "the command is `ci` or `prefix`", ["prefix", "--key"] => "unknown option --key",
+        ["prefix", "--key=a", "--key=b"] => "--key is given twice", ["prefix", "key=a"] => "unknown option key=a",
+        ["prefix", "--project=a", "--project=b"] => "--project is given twice",
+        ["prefix", "--keep=1"] => "unknown option --keep=1")
+        @test_throws problem CLI.PrefixOptions(collect(String, args))
     end
 end
 
 @testitem "a job records on the default branch and in scheduled runs" setup=[Package, Command] begin
-    forced(record, event, ref; default_branch="main") =
-        CLI.forced_record(job_options("/p"; record, default_branch), R.GitHubVars(; event, ref))
-    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/heads/main") == "a push to the default branch records"
-    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/heads/feature") === nothing
-    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/tags/v1.0") === nothing
-    @test forced(CLI.RECORD_AUTO, R.PUSH_EVENT, "refs/heads/main"; default_branch="") === nothing
-    @test forced(CLI.RECORD_AUTO, R.OTHER_EVENT, "refs/pull/1/merge") === nothing
+    forced(event, ref; default_branch="main") =
+        CLI.forced_record(job_options("/p"; default_branch), R.GitHubVars(; event, ref))
+    @test forced(R.PUSH_EVENT, "refs/heads/main") == "a push to the default branch records"
+    @test forced(R.PUSH_EVENT, "refs/heads/feature") === nothing
+    @test forced(R.PUSH_EVENT, "refs/tags/v1.0") === nothing
+    @test forced(R.PUSH_EVENT, "refs/heads/main"; default_branch="") === nothing
+    @test forced(R.OTHER_EVENT, "refs/pull/1/merge") === nothing
     # GitHub Actions runs a scheduled run on the default branch, and its event names no branch.
-    @test forced(CLI.RECORD_AUTO, R.SCHEDULE_EVENT, "refs/heads/main"; default_branch="") == "a scheduled run records"
-    @test forced(CLI.RECORD_ALWAYS, R.OTHER_EVENT, "refs/pull/1/merge") == "asked to record"
-    @test forced(CLI.RECORD_NEVER, R.SCHEDULE_EVENT, "refs/heads/main") === nothing
-    @test forced(CLI.RECORD_NEVER, R.PUSH_EVENT, "refs/heads/main") === nothing
+    @test forced(R.SCHEDULE_EVENT, "refs/heads/main"; default_branch="") == "a scheduled run records"
     # Outside GitHub Actions, no event forces a recording.
     @test CLI.forced_record(job_options("/p"), R.GitHubVars()) === nothing
 end
@@ -73,7 +72,6 @@ end
         files = Dict("data.txt" => "1")
         reason(o, now, ignore=none) = CLI.record_reason(o, now, ignore, no_event)
         o = job_options(dir)
-        @test reason(job_options(dir; record=CLI.RECORD_ALWAYS), files) == "asked to record"
         @test reason(o, files) == "no recording"
         write(R.recording_file(dir, R.TRACE_FILE), "V\t1\n")
         @test reason(o, files) == "the recording is of version 1, not $(R.TRACE_VERSION)"
@@ -129,15 +127,21 @@ end
 end
 
 @testitem "the key under which a job keeps its recordings" setup=[Package, Command] begin
-    p = CLI.cache_prefix("default")
-    @test p == CLI.cache_prefix("default")
+    prefix(args...; job="test") = CLI.cache_prefix(CLI.PrefixOptions(["prefix"; collect(String, args)]), job)
+    p = prefix()
+    @test p == prefix("--project=.", "--key=")
     @test startswith(p, "rts-$(Sys.KERNEL)-$(Sys.ARCH)-$(VERSION)-$(Base.GIT_VERSION_INFO.commit_short)-")
     @test endswith(p, "-")
-    # A key is hashed to one length, so that no prefix is the start of another one.
-    others = [CLI.cache_prefix(k) for k in ("", "d", "default-1", "a/b c", "a≊b")]
+    # The job, the package directory and the key set the recordings apart, each
+    # hashed to one length, so that no prefix is the start of another one.
+    others = [prefix(; job="docs"), prefix(; job=""), prefix("--project=lib/A"), prefix("--project=lib/B"),
+        [prefix("--key=$k") for k in ("d", "default-1", "a/b c", "a≊b")]...]
     @test allunique(vcat(p, others))
     @test all(q -> length(q) == length(p), others)
-    @test CLI.prefix_key(["prefix", "--key=linux 1.15"]) == "linux 1.15"
+    # One package directory, however it is written.
+    @test prefix("--project=lib/A") == prefix("--project=./lib/A/") == prefix("--project=$(abspath("lib/A"))")
+    @test CLI.PrefixOptions(["prefix", "--key=linux 1.15", "--project=lib/A"]) == CLI.PrefixOptions("lib/A", "linux 1.15")
+    @test CLI.PrefixOptions(["prefix"]) == CLI.PrefixOptions(CLI.DEFAULT_PROJECT, "")
     mktempdir() do dir
         output = joinpath(dir, "output")
         CLI.prefix_to_github(p, R.GitHubVars(; output))
@@ -159,7 +163,7 @@ end
     text(r) = sprint(show, MIME"text/plain"(), r)
     @test text(CLI.JobReport(:recorded, true, true, "no recording", 3, 3, 1.0, nothing)) ==
           "Every test item was run and recorded (no recording).\nThe recording was written.\nPassed in 1.0 s."
-    @test occursin("the recording was not written", text(CLI.JobReport(:recorded, false, false, "asked to record", nothing,
+    @test occursin("the recording was not written", text(CLI.JobReport(:recorded, false, false, "no recording", nothing,
         nothing, 1.0, nothing)))
     @test startswith(text(CLI.JobReport(:skipped, true, false, "nothing that the test items used changed", 0, 3, 0.5,
         nothing)), "No test item was run: nothing that the test items used changed.")
@@ -172,7 +176,7 @@ end
     action = read(joinpath(ROOT, "action.yml"), String)
     entry = match(r"-m\s+([A-Za-z_][A-Za-z_0-9.]*)\s+ci\b", action)
     @test entry !== nothing && entry.captures[1] == "RegressionTestSelector.CLI"
-    @test occursin("RegressionTestSelector.CLI prefix --key=", action)
+    @test occursin("RegressionTestSelector.CLI prefix --project=", action)
     @test isdefined(R.CLI, :main)
     @test isdefined(R.CLI, Symbol("#__main_is_entrypoint__#"))
 end

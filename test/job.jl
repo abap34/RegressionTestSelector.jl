@@ -45,15 +45,16 @@
         write(joinpath(pkg, "test", "sides.txt"), "2.0\n1.0\n4.0\n")
         ignored = job("--ignore=test/*.txt")
         @test ignored.ok && ignored.outputs == outputs(:skipped, false, true)
+        write(joinpath(pkg, "test", "sides.txt"), "2.0\n1.0\n3.0\n")
 
-        always = job("--record=always")
-        @test always.ok && always.outputs == outputs(:recorded, true, true)
-        @test occursin("asked to record", always.output)
-
-        # A push to another branch than the default one selects; a scheduled run records.
-        branch = job("--default-branch=main";
-            github=(R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.PUSH_EVENT], R.GITHUB_REF => R.BRANCH_REF * "feature"))
+        # A push to another branch than the default one selects; a push to the
+        # default branch and a scheduled run record.
+        push(branch) = (R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.PUSH_EVENT], R.GITHUB_REF => R.BRANCH_REF * branch)
+        branch = job("--default-branch=main"; github=push("feature"))
         @test branch.ok && branch.outputs == outputs(:skipped, false, true)
+        default = job("--default-branch=main"; github=push("main"))
+        @test default.ok && default.outputs == outputs(:recorded, true, true)
+        @test occursin("a push to the default branch records", default.output)
         scheduled = job("--default-branch="; github=(R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.SCHEDULE_EVENT],))
         @test scheduled.ok && scheduled.outputs == outputs(:recorded, true, true)
         @test occursin("a scheduled run records", scheduled.output)

@@ -191,6 +191,7 @@ end
 const GITHUB_ACTIONS = "GITHUB_ACTIONS"
 const GITHUB_EVENT_NAME = "GITHUB_EVENT_NAME"
 const GITHUB_REF = "GITHUB_REF"
+const GITHUB_JOB = "GITHUB_JOB"
 const GITHUB_OUTPUT = "GITHUB_OUTPUT"
 const GITHUB_STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 
@@ -225,6 +226,7 @@ of a job reads (`CLI`):
 - `event`: the event that started the workflow (`GITHUB_EVENT_NAME`, see
   `GitHubEvent`).
 - `ref`: the branch or tag of the run, as `refs/heads/main` (`GITHUB_REF`).
+- `job`: the id of the job in its workflow (`GITHUB_JOB`), or "".
 - `output`: the file of what the step hands to the steps after it
   (`GITHUB_OUTPUT`), or "".
 - `step_summary`: the file of what the page of the run shows
@@ -234,6 +236,7 @@ of a job reads (`CLI`):
     actions::Bool = false
     event::GitHubEvent = OTHER_EVENT
     ref::String = ""
+    job::String = ""
     output::String = ""
     step_summary::String = ""
 end
@@ -247,6 +250,6 @@ or a dictionary of them).  Outside GitHub Actions, none is set.
 function read_github(env::AbstractDict)
     event = something(enum_of(EVENT_VALUES, get(env, GITHUB_EVENT_NAME, "")), OTHER_EVENT)
     return GitHubVars(; actions=get(env, GITHUB_ACTIONS, "") == GITHUB_ACTIONS_ON, event,
-        ref=get(env, GITHUB_REF, ""), output=get(env, GITHUB_OUTPUT, ""),
+        ref=get(env, GITHUB_REF, ""), job=get(env, GITHUB_JOB, ""), output=get(env, GITHUB_OUTPUT, ""),
         step_summary=get(env, GITHUB_STEP_SUMMARY, ""))
 end

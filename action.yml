@@ -9,13 +9,6 @@ inputs:
   project:
     description: Directory of the package under test.
     default: "."
-  record:
-    description: >
-      When every test item runs and is recorded, whatever recording the job
-      finds: "auto" on a push to the default branch and in a scheduled run;
-      "always" in every job; "never" only when the job cannot select (there is
-      no recording, or a file that the tests do not follow changed).
-    default: auto
   ignore:
     description: >
       Patterns of the files that no test reads, one per line, relative to the
@@ -34,8 +27,12 @@ inputs:
       nothing while it expands but return code).  Empty: assume nothing.
     default: ""
   key:
-    description: Distinguishes the recordings of jobs that test the package differently.
-    default: default
+    description: >
+      Sets apart the runs of one job that test the package differently, such
+      as the test groups of a matrix (the group, `matrix.group`, as the key).
+      The system, the build of Julia, the job and the project set the
+      recordings apart already.
+    default: ""
 outputs:
   mode:
     description: "recorded, selected or skipped"
@@ -55,8 +52,9 @@ runs:
     - id: cache
       shell: bash
       env:
+        RTS_PROJECT: ${{ inputs.project }}
         RTS_KEY: ${{ inputs.key }}
-      run: julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI prefix --key="$RTS_KEY"
+      run: julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI prefix --project="$RTS_PROJECT" --key="$RTS_KEY"
     # The newest recording that this job may read, into the directory .rts of
     # the package: of this branch, else of the default branch.  One recording
     # is kept per commit: a later job of the same commit finds it and has
@@ -70,7 +68,6 @@ runs:
       shell: bash
       env:
         RTS_PROJECT: ${{ inputs.project }}
-        RTS_RECORD: ${{ inputs.record }}
         RTS_IGNORE: ${{ inputs.ignore }}
         RTS_ASSUME_INPUT: ${{ inputs.assume }}
         # Empty in the event of a scheduled run, which records anyway.
@@ -81,7 +78,7 @@ runs:
           if [ -n "$pattern" ]; then flags+=(--ignore="$pattern"); fi
         done <<< "$RTS_IGNORE"
         julia --startup-file=no --project=@rts -m RegressionTestSelector.CLI ci "$RTS_PROJECT" \
-          --record="$RTS_RECORD" --default-branch="$RTS_DEFAULT_BRANCH" --assume="$RTS_ASSUME_INPUT" "${flags[@]}"
+          --default-branch="$RTS_DEFAULT_BRANCH" --assume="$RTS_ASSUME_INPUT" "${flags[@]}"
     # Also the recording of a run with failing test items: they run again until they pass.
     - if: always() && steps.test.outputs.updated == 'true'
       uses: actions/cache/save@v4

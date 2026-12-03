@@ -4,7 +4,7 @@ and the key under which a job of GitHub Actions keeps its recordings
 (`cache_prefix`).
 
     julia -m RegressionTestSelector.CLI ci <package directory> [options]
-    julia -m RegressionTestSelector.CLI prefix --key=<key>
+    julia -m RegressionTestSelector.CLI prefix [--project=<package directory>] [--key=<key>]
 
 The GitHub Action of this repository (`action.yml`) runs them.  Nothing of
 the selector depends on this module.
@@ -20,31 +20,25 @@ using ..RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, 
 const COMMAND = "ci"
 const PREFIX_COMMAND = "prefix"
 const IGNORE = "--ignore"                   # may be given more than once
-const RECORD = "--record"
 const DEFAULT_BRANCH = "--default-branch"
 const ASSUME = "--assume"
+const PROJECT = "--project"
 const KEY = "--key"
 
-# When a job records every test item, whatever the recording it finds.
-const RECORD_AUTO = "auto"
-const RECORD_ALWAYS = "always"
-const RECORD_NEVER = "never"
-const RECORD_POLICIES = (RECORD_AUTO, RECORD_ALWAYS, RECORD_NEVER)
+# The package directory of `prefix` when none is given.
+const DEFAULT_PROJECT = "."
 
 const USAGE = """
     usage: julia -m RegressionTestSelector.CLI $COMMAND <package directory>
-               [$RECORD=$(join(RECORD_POLICIES, '|'))] [$DEFAULT_BRANCH=<branch>] [$IGNORE=<pattern>]...
-               [$ASSUME=<assumption>,...]
-           julia -m RegressionTestSelector.CLI $PREFIX_COMMAND $KEY=<key>
+               [$DEFAULT_BRANCH=<branch>] [$IGNORE=<pattern>]... [$ASSUME=<assumption>,...]
+           julia -m RegressionTestSelector.CLI $PREFIX_COMMAND [$PROJECT=<package directory>] [$KEY=<key>]
 
     $COMMAND tests the package.  With a recording in the directory
     $RECORDING_DIR of the package that is of this version and was made from
     the same files that the tests do not follow, it runs the test items that
-    the change can affect; otherwise it runs and records every test item.
-    $RECORD=$RECORD_ALWAYS records in
-    every job; $RECORD=$RECORD_AUTO (the default) also records in a scheduled
-    run of GitHub Actions and on a push to the default branch ($DEFAULT_BRANCH);
-    $RECORD=$RECORD_NEVER records only when it cannot select.  Files that
+    the change can affect; otherwise it runs and records every test item.  It
+    also records in a scheduled run of GitHub Actions and on a push to the
+    default branch ($DEFAULT_BRANCH).  Files that
     match an $IGNORE pattern (relative to the package directory; `*` is any
     characters but `/`, `**` any characters) are taken to be read by no test;
     a change of any other file runs every test item, but of the Julia files
@@ -56,8 +50,10 @@ const USAGE = """
     assumed something that the job does not records again.
 
     $PREFIX_COMMAND writes the prefix of the keys under which a job of GitHub
-    Actions keeps its recordings, for the jobs that test the package as
-    <key> says.
+    Actions keeps its recordings: of the system, the build of Julia, the job
+    of the workflow, the package directory ($DEFAULT_PROJECT when none is
+    given) and <key>, which sets apart the runs of one job that test the
+    package differently (the test groups of a matrix).
     """
 
 """
@@ -67,8 +63,7 @@ What the command line asks `test_job` for.
 """
 struct JobOptions
     pkgdir::String
-    # One of `RECORD_POLICIES`, and the branch whose pushes record with `RECORD_AUTO`.
-    record::String
+    # The branch whose pushes record.
     default_branch::String
     ignore::Vector{String}
     # What a recording assumes (`Assumption`).
@@ -92,7 +87,7 @@ function JobOptions(args::Vector{String})
         if name == IGNORE
             isempty(value) && usage_error("$IGNORE needs a pattern")
             push!(ignore, value)
-        elseif name in (RECORD, DEFAULT_BRANCH, ASSUME)
+        elseif name in (DEFAULT_BRANCH, ASSUME)
             haskey(values, name) && usage_error("$name is given twice")
             values[name] = value
         else
@@ -100,15 +95,13 @@ function JobOptions(args::Vector{String})
         end
     end
     length(positional) == 1 || usage_error("give one package directory")
-    record = get(values, RECORD, RECORD_AUTO)
-    record in RECORD_POLICIES || usage_error("$RECORD is one of $(join(RECORD_POLICIES, ", "))")
     assume = try
         parse_assumptions(get(values, ASSUME, ""))
     catch err
         err isa ErrorException ? usage_error("$ASSUME is a list of $(join(sort!(collect(Base.values(ASSUME_VALUES))), ", "))") :
             rethrow()
     end
-    return JobOptions(abspath(only(positional)), record, get(values, DEFAULT_BRANCH, ""), ignore, assume)
+    return JobOptions(abspath(only(positional)), get(values, DEFAULT_BRANCH, ""), ignore, assume)
 end
 
 """
@@ -134,16 +127,13 @@ end
 """
     forced_record(options, github) -> Union{Nothing,String}
 
-Why the job records whatever recording it finds, or nothing: always with
-`RECORD_ALWAYS`; with `RECORD_AUTO`, in a scheduled run (GitHub Actions runs
-it on the default branch, and gives no branch in its event) and on a push to
-the default branch, so that the jobs of other branches select against a
-recording of the default branch.  `github` is what GitHub Actions tells the
-job.
+Why the job records whatever recording it finds, or nothing: in a scheduled
+run (GitHub Actions runs it on the default branch, and gives no branch in its
+event) and on a push to the default branch, so that the jobs of other
+branches select against a recording of the default branch.  `github` is what
+GitHub Actions tells the job.
 """
 function forced_record(o::JobOptions, github::GitHubVars)
-    o.record == RECORD_ALWAYS && return "asked to record"
-    o.record == RECORD_AUTO || return nothing
     github.event == SCHEDULE_EVENT && return "a scheduled run records"
     if github.event == PUSH_EVENT && !isempty(o.default_branch) && github.ref == BRANCH_REF * o.default_branch
         return "a push to the default branch records"
@@ -277,22 +267,44 @@ warning_line(message::AbstractString, github::GitHubVars) =
     github.actions ? string("::warning::", message) : string("Warning: ", message)
 
 """
-    cache_prefix(key) -> String
+    PrefixOptions
+
+What the command line asks `cache_prefix` for: the package directory, as
+the job names it, and the key that sets apart the runs of one job that test
+the package differently.
+"""
+struct PrefixOptions
+    project::String
+    key::String
+end
+
+function PrefixOptions(args::Vector{String})
+    (!isempty(args) && args[1] == PREFIX_COMMAND) || usage_error("the command is `$COMMAND` or `$PREFIX_COMMAND`")
+    values = Dict{String,String}()
+    for arg in args[2:end]
+        name, value = occursin('=', arg) ? split(arg, '='; limit=2) : (arg, "")
+        name in (PROJECT, KEY) && occursin('=', arg) || usage_error("unknown option $arg")
+        haskey(values, name) && usage_error("$name is given twice")
+        values[name] = value
+    end
+    return PrefixOptions(get(values, PROJECT, DEFAULT_PROJECT), get(values, KEY, ""))
+end
+
+"""
+    cache_prefix(options, job) -> String
 
 The prefix of the keys under which a job of GitHub Actions keeps its
 recordings: the system, the build of Julia (a recording says nothing to
-another one) and a hash of `key`, which sets apart the jobs that test the
-package differently.  The hash has one length, so that no key is the start
-of another one.
+another one) and a hash of the job of the workflow (`job`), of the package
+directory (relative to the current one, so that `lib/A/` and `./lib/A` are
+one) and of the key, which set apart the jobs that test packages
+differently.  The hash has one length, so that no prefix is the start of
+another one.
 """
-cache_prefix(key::AbstractString) = string("rts-", Sys.KERNEL, "-", Sys.ARCH, "-", VERSION, "-",
-    Base.GIT_VERSION_INFO.commit_short, "-", bytes2hex(sha256(key))[1:16], "-")
-
-# The key of `prefix`, from its command line.
-function prefix_key(args::Vector{String})
-    (length(args) == 2 && args[1] == PREFIX_COMMAND && startswith(args[2], KEY * "=")) ||
-        usage_error("give the key: `$PREFIX_COMMAND $KEY=<key>`")
-    return String(split(args[2], '='; limit=2)[2])
+function cache_prefix(o::PrefixOptions, job::AbstractString)
+    apart = join((job, relpath(abspath(o.project)), o.key), '\0')
+    return string("rts-", Sys.KERNEL, "-", Sys.ARCH, "-", VERSION, "-", Base.GIT_VERSION_INFO.commit_short, "-",
+        bytes2hex(sha256(apart))[1:16], "-")
 end
 
 # Writes the prefix as the output `prefix` of the step.
@@ -318,17 +330,17 @@ function report_to_github(r::JobReport, github::GitHubVars)
 end
 
 function (@main)(args::Vector{String})
-    # The key of `prefix`, or the options of `ci`.
+    # The options of `prefix` or of `ci`.
     parsed = try
-        !isempty(args) && args[1] == PREFIX_COMMAND ? prefix_key(args) : JobOptions(args)
+        !isempty(args) && args[1] == PREFIX_COMMAND ? PrefixOptions(args) : JobOptions(args)
     catch err
         err isa ArgumentError || rethrow()
         println(stderr, err.msg)
         return 2
     end
     github = read_github(ENV)
-    if parsed isa String
-        prefix = cache_prefix(parsed)
+    if parsed isa PrefixOptions
+        prefix = cache_prefix(parsed, github.job)
         println(prefix)
         prefix_to_github(prefix, github)
         return 0
