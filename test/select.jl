@@ -31,17 +31,6 @@
     end
 end
 
-@testitem "the first element that is not in another collection" setup=[Package] begin
-    @test R.first_missing([1, 2, 3], [1, 3]) == 2
-    @test R.first_missing([1, 2], [2, 1]) === nothing
-    @test R.first_missing(Int[], [1]) === nothing
-    @test R.changed_definition(["a", "b"], ["a", "b"]) === nothing
-    @test R.changed_definition(["a"], ["a", "b"]) == "b"
-    @test R.changed_definition(["a", "b"], ["a"]) == "b"
-    @test R.changed_definition(["a", "b"], ["b", "a"]) == "their order"
-    @test R.changed_definition(["a", "a"], ["a"]) == "their order"
-end
-
 @testitem "the definitions that every test item depends on" setup=[Package] begin
     ds = [R.Definition(R.OTHER_KIND, "src/a.jl", "", R.NO_NAME, "const C = 1"),
         R.Definition(R.TYPE_KIND, "src/a.jl", "", :T, "struct T end"),

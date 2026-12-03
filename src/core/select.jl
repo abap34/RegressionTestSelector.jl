@@ -23,14 +23,6 @@ end
 select_all(items::Vector{Item}, reason::String) =
     Selection(:all, reason, Dict(i.name => Decision(true, reason) for i in items))
 
-# The first element of `a` that is not in `b`, or nothing.
-first_missing(a, b) = (s = Set(b); i = findfirst(x -> !(x in s), a); i === nothing ? nothing : a[i])
-
-function changed_definition(recorded::Vector{String}, current::Vector{String})
-    recorded == current && return nothing
-    return something(first_missing(current, recorded), first_missing(recorded, current), Some("their order"))
-end
-
 """
     Changes
 
