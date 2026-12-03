@@ -51,7 +51,11 @@ const SOURCE_DIRECTORY = "src"
 const EXTENSION_DIRECTORY = "ext"
 const PACKAGE_DIRECTORIES = (SOURCE_DIRECTORY, EXTENSION_DIRECTORY)
 
-inside(file::AbstractString, dir::AbstractString) = startswith(file, dir * "/")
+# Whether the path `file` is under the directory `dir`.
+function inside(file::AbstractString, dir::AbstractString)
+    f, d = splitpath(file), splitpath(dir)
+    return length(f) > length(d) && f[1:length(d)] == d
+end
 
 """
     own_module(t, mod) -> Bool

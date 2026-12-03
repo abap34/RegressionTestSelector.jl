@@ -115,7 +115,7 @@ end
 # or the files under `ext/<name>/`, sorted.
 function extension_files(dir::AbstractString, name::AbstractString)
     files = String[]
-    file = joinpath(dir, EXTENSION_DIRECTORY, name * ".jl")
+    file = joinpath(dir, EXTENSION_DIRECTORY, string(name, JULIA_EXTENSION))
     isfile(file) && push!(files, file)
     folder = joinpath(dir, EXTENSION_DIRECTORY, name)
     if isdir(folder)
@@ -140,13 +140,17 @@ extension_digests(t::Target) = [name => extension_digest(t.dir, name) for name i
 """
     extension_of(file, names) -> Union{Nothing,String}
 
-The extension, of `names`, whose file `file` (of a recorded method) is, or
-nothing.
+The extension, of `names`, whose file `file` (of a recorded method, or of
+the package) is, or nothing: `ext/<name>.jl`, or a file under `ext/<name>/`.
 """
 function extension_of(file::AbstractString, names)
-    for name in names
-        occursin(string('/', EXTENSION_DIRECTORY, '/', name, ".jl"), file) && return String(name)
-        occursin(string('/', EXTENSION_DIRECTORY, '/', name, '/'), file) && return String(name)
+    parts = splitpath(file)
+    for i in 1:(length(parts) - 1)
+        parts[i] == EXTENSION_DIRECTORY || continue
+        part = parts[i + 1]
+        stem, extension = splitext(part)
+        name = i + 1 == length(parts) ? (extension == JULIA_EXTENSION ? stem : nothing) : part
+        name !== nothing && name in names && return String(name)
     end
     return nothing
 end

@@ -877,7 +877,7 @@ function walked_files(dir::AbstractString)
         isdir(root) || continue
         found = String[]
         for (path, _, names) in walkdir(root), name in names
-            endswith(name, JULIA_EXTENSION) && push!(found, relpath(joinpath(path, name), dir))
+            last(splitext(name)) == JULIA_EXTENSION && push!(found, relpath(joinpath(path, name), dir))
         end
         append!(paths, sort!(found))
     end

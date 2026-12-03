@@ -38,7 +38,7 @@ function extensions_with_load_code(t::Target, now::Vector{Definition})
     found = Set{String}()
     for d in now
         (d.kind == OTHER_KIND && !is_module_header(d) && !calls_base_alone(d, imported_names(now, d.file))) || continue
-        name = extension_of('/' * d.file, extensions)
+        name = extension_of(d.file, extensions)
         name === nothing || push!(found, name)
     end
     return sort!(collect(found))

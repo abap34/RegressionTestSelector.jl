@@ -125,6 +125,11 @@ end
     method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, "", signature_names)
     names = ["PkgMakieExt", "PkgRandomExt"]
     @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl", ["PkgMakieExt.f"]), names) == "PkgMakieExt"
+    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt/a.jl", String[]), names) == "PkgMakieExt"
+    # A file of the package, as the definitions name it.
+    @test R.extension_of("ext/PkgRandomExt.jl", names) == "PkgRandomExt"
+    @test R.extension_of("ext/PkgRandomExt.txt", names) === nothing
+    @test R.extension_of("src/PkgRandomExt.jl", names) === nothing
     # A macro of another package wrote it there, with the file of that package.
     @test R.extension_of(method("kwcall(::NamedTuple, ::typeof(PkgMakieExt.plot), ::Vararg{Any})", "/d/Makie/src/recipes.jl",
         ["PkgMakieExt.plot"]), names) == "PkgMakieExt"

@@ -61,11 +61,11 @@ environment at the top of the package or in `test/`.  The Julia files under
 """
 function followed_file(rel::AbstractString)
     parts = splitpath(rel)
-    length(parts) > 1 && first(parts) in PACKAGE_DIRECTORIES && endswith(rel, JULIA_EXTENSION) && return true
+    length(parts) > 1 && first(parts) in PACKAGE_DIRECTORIES && last(splitext(rel)) == JULIA_EXTENSION && return true
     return is_environment_file(last(parts)) && (length(parts) == 1 || (length(parts) == 2 && first(parts) == TEST_DIRECTORY))
 end
 
-is_test_code(rel::AbstractString) = first(splitpath(rel)) == TEST_DIRECTORY && endswith(rel, JULIA_EXTENSION)
+is_test_code(rel::AbstractString) = first(splitpath(rel)) == TEST_DIRECTORY && last(splitext(rel)) == JULIA_EXTENSION
 
 # What declares test items and snippets: their code is compared in the test
 # process.  They are macros of this package (`RegressionTestSelector.@testitem`).
