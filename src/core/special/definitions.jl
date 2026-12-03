@@ -28,8 +28,12 @@ record(::Definitions, run) =
 # The definitions that are not methods of the recording `trace`.
 recorded_definitions(trace::Trace) = (recorded(trace, Definitions())::DefinitionsRecord).definitions
 
+# What an `other` definition is compared by: its file and its code.
+other_key(d::Definition) = (d.file, d.text)
+other_keys(definitions::Vector{Definition}) = [other_key(d) for d in definitions if d.kind == OTHER_KIND]
+
+# An `other` definition for a person.
 other_text(d::Definition) = string(d.file, ": ", d.text)
-other_texts(definitions::Vector{Definition}) = [other_text(d) for d in definitions if d.kind == OTHER_KIND]
 
 # The name of `Module.name` without its module.
 last_part(name::AbstractString) = name[(something(findlast('.', name), 0) + 1):end]
@@ -245,11 +249,11 @@ changed constant through the methods that read it (`refs`, also of a
 generator) and through its own code, as on a changed type (`touched`).
 """
 function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
-    before, after = other_texts(recorded_definitions(trace)), other_texts(now)
+    before, after = other_keys(recorded_definitions(trace)), other_keys(now)
     before == after && return Set{String}()
     sort(before) == sort(after) && return "the definitions that are not methods moved"
-    changed = [[d for d in recorded_definitions(trace) if d.kind == OTHER_KIND && !(other_text(d) in after)];
-               [d for d in now if d.kind == OTHER_KIND && !(other_text(d) in before) && !includes_new_file(t, trace, d)]]
+    changed = [[d for d in recorded_definitions(trace) if d.kind == OTHER_KIND && !(other_key(d) in after)];
+               [d for d in now if d.kind == OTHER_KIND && !(other_key(d) in before) && !includes_new_file(t, trace, d)]]
     names = Set{String}()
     for d in changed
         constant = defined_constant(parsed_text(d.text))

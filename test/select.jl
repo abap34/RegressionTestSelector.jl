@@ -35,7 +35,7 @@ end
     ds = [R.Definition(R.OTHER_KIND, "src/a.jl", "", R.NO_NAME, "const C = 1"),
         R.Definition(R.TYPE_KIND, "src/a.jl", "", :T, "struct T end"),
         R.Definition(R.OTHER_KIND, "src/b.jl", "M", R.NO_NAME, "include(\"c.jl\")")]
-    @test R.other_texts(ds) == ["src/a.jl: const C = 1", "src/b.jl: include(\"c.jl\")"]
+    @test R.other_keys(ds) == [("src/a.jl", "const C = 1"), ("src/b.jl", "include(\"c.jl\")")]
 end
 
 @testitem "why a test item runs, in order" setup=[Package, Decisions] begin
