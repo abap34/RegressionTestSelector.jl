@@ -153,13 +153,13 @@ end
 
 @testitem "a changed type touches the methods and calls whose signatures name it" setup=[Package, Decisions] begin
     trace = trace_with(recorded())
-    touched = R.touched(trace, R.TypeChanges(["P.T"], Set(["P.T"]), nothing))
+    touched = R.touched(trace, Set(["P.T"]))
     @test touched.methods == Set([1]) && touched.signatures == Set([1]) && touched.names == Set(["P.T"])
     # The method reads the constant `P.C`; no signature names it.
-    touched = R.touched(trace, R.TypeChanges(String[], Set(["P.C"]), nothing))
+    touched = R.touched(trace, Set(["P.C"]))
     @test touched.methods == Set([1]) && isempty(touched.signatures)
     # A name that only ends as a recorded one is another.
-    touched = R.touched(trace, R.TypeChanges(["Q.P.T"], Set(["Q.P.T"]), nothing))
+    touched = R.touched(trace, Set(["Q.P.T"]))
     @test isempty(touched.methods) && isempty(touched.signatures)
-    @test R.touched(trace, R.TypeChanges()).names == Set{String}()
+    @test R.touched(trace, Set{String}()).names == Set{String}()
 end

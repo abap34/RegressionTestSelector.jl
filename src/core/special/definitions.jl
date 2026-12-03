@@ -115,24 +115,32 @@ end
 """
     TypeChanges
 
-What the changed type definitions of the package can reach, as `Module.name`
-names: the changed types; their subtypes; the types whose fields hold them;
-the bindings whose value is one of them, or holds one; the constants that
-top-level code computes from one of these names, and from those constants in
-turn; the supertypes that a changed type leaves or joins (with their
-parameters: `Parent{Int64}` to `Parent{Float64}` moves), and that an added
-type joins.  `reason` is set when a
-change cannot be followed that way, and every test item runs.
+The type definitions of the package that changed or are gone (`changed`) and
+that were added (`added`), and what they can reach (`names`): the changed
+types; their subtypes; the types whose fields hold them; the bindings whose
+value is one of them, or holds one; the constants that top-level code
+computes from one of these names, and from those constants in turn; the
+supertypes that a changed type leaves or joins (with their parameters:
+`Parent{Int64}` to `Parent{Float64}` moves), and that an added type joins.
+`reason` is set when a change cannot be followed that way, and every test
+item runs.
 """
 struct TypeChanges
-    changed::Vector{String}
+    changed::Vector{Definition}
+    added::Vector{Definition}
     names::Set{String}
     reason::Union{Nothing,String}
 end
 
-TypeChanges() = TypeChanges(String[], Set{String}(), nothing)
+TypeChanges() = TypeChanges(Definition[], Definition[], Set{String}(), nothing)
 
-Base.isempty(c::TypeChanges) = isempty(c.changed)
+Base.isempty(c::TypeChanges) = isempty(c.changed) && isempty(c.added)
+
+# A type definition for a person.
+type_text(d::Definition) = string(d.file, ": ", d.name)
+
+# The order in which type definitions are listed.
+type_order(d::Definition) = (d.file, d.name)
 
 type_key(d::Definition) = (d.file, d.mod, d.name)
 
@@ -145,28 +153,29 @@ recording.
 function type_changes(trace::Trace, t::Target, now::Vector{Definition})
     before = Dict(type_key(d) => d for d in recorded_definitions(trace) if d.kind == TYPE_KIND)
     after = Dict(type_key(d) => d for d in now if d.kind == TYPE_KIND)
-    changed = String[]
+    changed, added = Definition[], Definition[]
     types = Set{String}()        # the changed types
     supertypes = Set{String}()   # the types whose subtypes changed
     for (key, d) in before
         a = get(after, key, nothing)
         a !== nothing && a.text == d.text && continue
-        push!(changed, string(d.file, ": ", d.name))
+        push!(changed, d)
         known = a === nothing ? d.qualified : union(d.qualified, a.qualified)
-        isempty(known) && return TypeChanges(changed, types, "a changed type that names no type here: $(last(changed))")
+        isempty(known) && return TypeChanges(changed, added, types, "a changed type that names no type here: $(type_text(d))")
         union!(types, known)
         a === nothing || union!(supertypes, moved_supertypes(t, d.text, a.text))
     end
     for (key, a) in after
         haskey(before, key) && continue
-        push!(changed, string(a.file, ": ", a.name, " (added)"))
+        push!(added, a)
         union!(supertypes, type_names_of(t, unparameterized(supertype_of(a.text))))
     end
-    isempty(changed) && return TypeChanges()
-    sort!(changed)
+    isempty(changed) && isempty(added) && return TypeChanges()
+    sort!(changed; by=type_order)
+    sort!(added; by=type_order)
     names = union(reached_names(t, types), supertypes)
     reason = computed_constants!(names, t, now)
-    return TypeChanges(changed, names, reason)
+    return TypeChanges(changed, added, names, reason)
 end
 
 subtype_of_any(T::DataType, names::Base.IdSet{Core.TypeName})::Bool = any(S -> T.name.wrapper <: S.wrapper, names)
@@ -320,13 +329,13 @@ end
 
 Touched() = Touched(Set{Int}(), Set{Int}(), Set{String}())
 
-function touched(trace::Trace, types::TypeChanges)
-    isempty(types.names) && return Touched()
+function touched(trace::Trace, names::Set{String})
+    isempty(names) && return Touched()
     refs = (recorded(trace, Definitions())::DefinitionsRecord).method_refs
     methods = Set{Int}(id for (id, m) in enumerate(trace.methods)
-                       if means_any(refs[id], types.names) || means_any(m.signature_names, types.names))
-    signatures = Set{Int}(id for (id, s) in enumerate(trace.signatures) if means_any(s.names, types.names))
-    return Touched(methods, signatures, types.names)
+                       if means_any(refs[id], names) || means_any(m.signature_names, names))
+    signatures = Set{Int}(id for (id, s) in enumerate(trace.signatures) if means_any(s.names, names))
+    return Touched(methods, signatures, names)
 end
 
 # -------------------------------------------------------------------- the changes
@@ -349,7 +358,7 @@ function change(::Definitions, ctx::Comparison)
     constants = constant_changes(ctx.trace, ctx.t, ctx.now)
     constants isa String && return RunAll(constants)
     # A changed constant reaches the test items as a changed type does.
-    touch = touched(ctx.trace, TypeChanges(types.changed, union(types.names, constants), nothing))
+    touch = touched(ctx.trace, union(types.names, constants))
     return DefinitionChanges(types, constants, touch)
 end
 
@@ -365,7 +374,7 @@ function reason(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
 end
 
 function shown(::Definitions, c::DefinitionChanges, ::Trace)
-    types = ShownRow[row(d, "changed") for d in c.types.changed]
+    types = ShownRow[[row(type_text(d), "changed") for d in c.types.changed]; [row(type_text(d), "added") for d in c.types.added]]
     isempty(c.types) || push!(types, row(string("which reach ", join(sort!(collect(c.types.names)), ", "))))
     return [Shown("types", types),
         Shown("readers", ShownRow[], [id => "reads a changed type or names one" for id in sort!(collect(c.touched.methods))],
