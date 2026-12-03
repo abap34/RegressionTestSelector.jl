@@ -114,7 +114,14 @@ reason(::Handler, _, ::Trace, ::Int) = nothing
 
 # ---------------------------------------------------------------- explanation
 
-const ShownRow = @NamedTuple{text::String, location::String, note::String}
+"""
+    Location
+
+Where something is defined: its file and line.
+"""
+const Location = @NamedTuple{file::String, line::Int}
+
+const ShownRow = @NamedTuple{text::String, location::Union{Nothing,Location}, note::String}
 
 """
     Shown
@@ -131,7 +138,8 @@ end
 
 Shown(heading::String, rows::Vector{ShownRow}) = Shown(heading, rows, Pair{Int,String}[], Pair{Int,String}[])
 
-row(text::AbstractString, note::AbstractString=""; location::AbstractString="") = ShownRow((text, location, note))
+row(text::AbstractString, note::AbstractString=""; location::Union{Nothing,Location}=nothing) =
+    ShownRow((text, location, note))
 
 """
     shown(h, change, trace) -> Vector{Shown}

@@ -84,9 +84,10 @@ end
     @test layout.own_calls == [true]
     # The widest method, after the mark of a root.
     @test layout.width == length("P.f(::P.T)")
-    @test R.relative_paths(layout, "uses a changed method: P.f(::P.T) (/p/src/P.jl:3)") ==
-          "uses a changed method: P.f(::P.T) (src/P.jl:3)"
-    @test R.relative_paths(layout, "/q/src/Q.jl:1") == "/q/src/Q.jl:1"
+    @test R.location_text(layout, R.Location(("/p/src/P.jl", 3))) == "src/P.jl:3"
+    @test R.location_text(layout, R.Location(("/q/src/Q.jl", 1))) == "/q/src/Q.jl:1"
+    # A directory whose name only begins as the root's is not under it.
+    @test R.location_text(layout, R.Location(("/pq/src/Q.jl", 1))) == "/pq/src/Q.jl:1"
 end
 
 @testitem "the outcome of a test item in words" setup=[Package] begin
@@ -172,7 +173,8 @@ end
     @test occursin(r"^    methods   ▸ P\.f\(::P\.T\)\s+src/P\.jl:3  gone$", lines[2])
     @test lines[3] == "1 of 2 test items run; the 1 skipped took 0.25 s in the recorded run"
     @test lines[4] == "  run   a  test/runtests.jl:2"
-    @test occursin(r"^    why\s+uses a changed method: P\.f\(::P\.T\) \(src/P\.jl:3\)$", lines[5])
+    # The path of the method is relative to the package, which is not under /p here.
+    @test occursin(r"^    why\s+uses a changed method: P\.f\(::P\.T\) \(/p/src/P\.jl:3\)$", lines[5])
     @test lines[6] == "    recorded    ✓ 2 passed in 0.5 s"
     @test occursin(r"^    methods   ▸ P\.f\(::P\.T\)\s+src/P\.jl:3  gone$", lines[7])
     # The call is not marked: no added method may take it over.

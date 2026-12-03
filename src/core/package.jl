@@ -57,6 +57,10 @@ function inside(file::AbstractString, dir::AbstractString)
     return length(f) > length(d) && f[1:length(d)] == d
 end
 
+# `file` relative to `dir` when it is inside it; else `file` itself.
+relative_to(file::AbstractString, dir::AbstractString) =
+    !isempty(dir) && inside(file, dir) ? relpath(file, dir) : String(file)
+
 """
     own_module(t, mod) -> Bool
 

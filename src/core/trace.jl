@@ -37,6 +37,8 @@ RecordedMethod(key::String, digest::String, file::String, line::Int, mod::String
                signature_names::Vector{String}=String[]) =
     RecordedMethod(key, digest, file, line, mod, signature_names, false)
 
+method_location(m::RecordedMethod) = Location((m.file, m.line))
+
 """
     RecordedItem
 

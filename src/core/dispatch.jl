@@ -119,7 +119,8 @@ function reason(::Dispatch, c::DispatchChanges, trace::Trace, k::Int)
     i = findfirst(in(c.methods.changed), r.methods)
     if i !== nothing
         m = trace.methods[r.methods[i]]
-        return string("uses a changed method: ", call_text(m.key), " (", m.file, ":", m.line, ")")
+        return string("uses a changed method: ", call_text(m.key), " (", relative_to(m.file, c.names.target.dir), ":", m.line,
+            ")")
     end
     any(in(c.reached), r.signatures) && return "its calls may reach an added method"
     return nothing
@@ -130,7 +131,7 @@ function shown(::Dispatch, c::DispatchChanges, trace::Trace)
                                for id in sort!(collect(c.methods.changed))]
     added = ShownRow[]
     for (key, m) in sort(c.methods.added; by=first)
-        push!(added, row(call_text(key), "added"; location=location(m.file, m.line)))
+        push!(added, row(call_text(key), "added"; location=Location((String(m.file), m.line))))
         taken = taken_over(c, trace, key, m)
         isempty(taken) && push!(added, row("which takes over no recorded call"))
         for (j, id) in enumerate(taken)

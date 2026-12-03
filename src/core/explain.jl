@@ -124,10 +124,8 @@ function Layout(trace::Trace)
     return Layout(root, texts, String[c.text for c in signatures], own_calls, min(MAX_CALL_WIDTH, widest))
 end
 
-# `text` with the paths under the root written relative to it.
-relative_paths(layout::Layout, text::AbstractString) = isempty(layout.root) ? String(text) : replace(text, layout.root * "/" => "")
-
-location(file, line) = string(file, ':', line)
+# Where something is, with a path under the root relative to it.
+location_text(layout::Layout, at::Location) = string(relative_to(at.file, layout.root), ':', at.line)
 
 # ---------------------------------------------------------------------- rows
 
@@ -143,21 +141,21 @@ const LABEL_WIDTH = 10
 heading(io::IO, text::AbstractString) = (printstyled(io, text; bold=true); println(io))
 
 """
-    print_row(io, layout, label, text; location="", note="")
+    print_row(io, layout, label, text; location=nothing, note="")
 
 A row: a label (empty under the first row of a group), a call or another
 text, where it is defined, and what a change does to it.  A row with a note
 is marked.
 """
-function print_row(io::IO, layout::Layout, label::AbstractString, text::AbstractString; location::AbstractString="",
-        note::AbstractString="")
+function print_row(io::IO, layout::Layout, label::AbstractString, text::AbstractString;
+        location::Union{Nothing,Location}=nothing, note::AbstractString="")
     print(io, ROW_INDENT, rpad(label, LABEL_WIDTH))
     isempty(note) ? print(io, NO_MARK) : printstyled(io, MARK; color=CHANGE_COLOR)
     print(io, text)
-    isempty(location) && isempty(note) && return println(io)
+    location === nothing && isempty(note) && return println(io)
     print(io, " "^max(2, layout.width - textwidth(text) + 2))
-    isempty(location) || printstyled(io, relative_paths(layout, location); color=DIM)
-    isempty(location) || isempty(note) || print(io, "  ")
+    location === nothing || printstyled(io, location_text(layout, location); color=DIM)
+    location === nothing || isempty(note) || print(io, "  ")
     isempty(note) || printstyled(io, note; color=CHANGE_COLOR)
     println(io)
     return
@@ -166,7 +164,7 @@ end
 # A group of rows under one label.
 function print_rows(io::IO, layout::Layout, label::AbstractString, rows)
     for (i, row) in enumerate(rows)
-        print_row(io, layout, i == 1 ? label : "", row.text; location=get(row, :location, ""), note=get(row, :note, ""))
+        print_row(io, layout, i == 1 ? label : "", row.text; location=get(row, :location, nothing), note=get(row, :note, ""))
     end
     return
 end
@@ -308,7 +306,7 @@ function print_tree_row(io::IO, layout::Layout, trace::Trace, tree::MethodTree, 
     printstyled(io, branch; color=leads ? CHANGE_COLOR : DIM)
     printstyled(io, text; color=isempty(note) ? :normal : CHANGE_COLOR, bold=leads)
     print(io, " "^max(2, layout.width - textwidth(stem) - textwidth(branch) - textwidth(text) + 2))
-    printstyled(io, relative_paths(layout, location(trace.methods[id].file, trace.methods[id].line)); color=DIM)
+    printstyled(io, location_text(layout, method_location(trace.methods[id])); color=DIM)
     n = tree.through[id]
     n == 0 || printstyled(io, "  ", past_other_modules(n); color=DIM)
     isempty(note) || printstyled(io, "  ", note; color=CHANGE_COLOR)
@@ -358,7 +356,7 @@ end
 function print_item_name(io::IO, layout::Layout, name::AbstractString, file::AbstractString, line::Int)
     printstyled(io, name; bold=true)
     print(io, "  ")
-    printstyled(io, relative_paths(layout, location(file, line)); color=DIM)
+    printstyled(io, location_text(layout, Location((file, line))); color=DIM)
     return
 end
 
@@ -423,7 +421,7 @@ function print_shown(io::IO, layout::Layout, trace::Trace, s::Shown, printed::Se
     methods = [(id, note) for (id, note) in s.methods if !(id in printed)]
     union!(printed, first.(methods))
     print_rows(io, layout, s.heading, [(text=layout.methods[id],
-        location=location(trace.methods[id].file, trace.methods[id].line), note=note) for (id, note) in methods])
+        location=method_location(trace.methods[id]), note=note) for (id, note) in methods])
     own = [(id, note) for (id, note) in s.signatures if layout.own_calls[id]]
     others = length(s.signatures) - length(own)
     print_rows(io, layout, s.heading, vcat([(text=layout.signatures[id], note=note) for (id, note) in own],
@@ -467,7 +465,7 @@ function explain(io::IO, trace::Trace, items::Vector{Item}, changes::Changes, s:
     for item in items
         d = s.decisions[item.name]
         print_item_heading(io, layout, item.name, item.file, item.line, d.run)
-        print_row(io, layout, d.run ? "why" : "why not", d.run ? relative_paths(layout, d.why) : "nothing that it used changed")
+        print_row(io, layout, d.run ? "why" : "why not", d.run ? d.why : "nothing that it used changed")
         k = get(recorded, item.name, nothing)
         k === nothing && continue
         r = trace.items[k]
