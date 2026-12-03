@@ -5,21 +5,40 @@
     definitions_of(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ""), Meta.parseall(code)).definitions
 end
 
-@testitem "a name is matched whole" setup=[Package] begin
-    plain = R.names_pattern(["D", "T"], false)
-    @test occursin(plain, "@test D == 8")
-    @test occursin(plain, "x.D")              # it may be qualified in the text
-    @test occursin(plain, "Vector{T}")
-    for text in ("DD", "D2", "x_D", "D!", "Dé", "TD")
-        @test !occursin(plain, text)
-    end
-    qualified = R.names_pattern(["Pkg.T"], true)
-    @test occursin(qualified, "Tuple{typeof(f), Pkg.T}")
-    @test !occursin(qualified, "Other.Pkg.T")   # a module of the same name inside another one
-    @test !occursin(qualified, "Pkg.TT")
-    # Characters that a regular expression gives a meaning to stand for themselves.
-    @test occursin(R.names_pattern(["a.b+c"], false), "(a.b+c)")
-    @test !occursin(R.names_pattern(["a.b"], false), "axb")
+@testitem "the names that the code of a test item means" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    m = Module(:Item)
+    Core.eval(m, :(using Test, RegressionTestSelector))
+    Core.eval(m, :(using RegressionTestSelector: Decision as D, Selection, read_trace))
+    Core.eval(m, :(const S = RegressionTestSelector.Trace))
+    Core.eval(m, :(macro snippet_type() RegressionTestSelector.Snippet end))
+    Core.eval(m, :(macro broken() error("no expansion") end))
+    meant(code) = R.code_names(t, m, R.Item("x", "t.jl", 1, Symbol[], false, code))
+    n = meant(quote
+        Selection = 3                        # a local variable, not the type
+        @test !read_trace("p") == 0          # after `!`
+        @test 2D == 6                        # after a digit, imported by another name
+        @test "Touched" isa String           # in a string
+        @test S === RegressionTestSelector.Outcome   # a constant that holds a type, and a qualified name
+        @snippet_type                        # a type that a macro wrote into the code
+        sum([1])
+    end)
+    @test n.refs == ["RegressionTestSelector.Decision", "RegressionTestSelector.Outcome", "RegressionTestSelector.Snippet",
+        "RegressionTestSelector.Trace", "RegressionTestSelector.read_trace"]
+    # Found through `using`, which an export changes; not what is imported by name.
+    @test "sum" in n.implicit && !("read_trace" in n.implicit) && !("D" in n.implicit) && !("S" in n.implicit)
+    # Code whose macro cannot be expanded means every name.
+    @test meant(:(@broken)).refs == [R.UNKNOWN_REFS]
+    local_only = meant(:(x = 1))
+    @test isempty(local_only.refs) && isempty(local_only.implicit)
+end
+
+@testitem "the names that a type names" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    @test R.type_names(t, Tuple{typeof(R.read_trace), Vector{R.Trace}, Type{R.Item}}) ==
+          ["RegressionTestSelector.Item", "RegressionTestSelector.Trace", "RegressionTestSelector.read_trace"]
+    @test R.type_names(t, Union{R.Item, Val{R.read_trace}}) == ["RegressionTestSelector.Item", "RegressionTestSelector.read_trace"]
+    @test isempty(R.type_names(t, Tuple{typeof(sum), Vector{Int}}))
 end
 
 @testitem "the last part of a qualified name" setup=[Package] begin

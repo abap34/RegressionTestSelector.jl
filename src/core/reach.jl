@@ -28,16 +28,21 @@ end
 """
     RecordedSignature
 
-The text of a recorded call signature, with what it calls.
+The text of a recorded call signature, with what it calls, and the types
+and functions of the package that it names (`type_names`).
 """
 struct RecordedSignature
     kind::CalleeKind
     callee::String
     text::String
+    names::Vector{String}
 end
 
+RecordedSignature(kind::CalleeKind, callee::String, text::String) = RecordedSignature(kind, callee, text, String[])
+
 RecordedSignature(names::Names, @nospecialize(sig)) =
-    RecordedSignature(callee_kind(callee_type(sig)), part_text(names, callee_type(sig)), signature_text(names, sig))
+    RecordedSignature(callee_kind(callee_type(sig)), part_text(names, callee_type(sig)), signature_text(names, sig),
+        type_names(names.target, sig))
 
 # ---------------------------------------------------------------- reading types
 

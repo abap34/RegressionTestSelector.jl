@@ -16,19 +16,9 @@ function changed_binding(trace::Trace, t::Target)
     return nothing
 end
 
-# --------------------------------------------------------------------- texts
+# --------------------------------------------------------------------- names
 
-const IDENTIFIER_CHAR = "\\p{L}\\p{N}_!"
-
-# A pattern that matches any of `names` where it is a whole name, not a part
-# of a longer one: a qualified name not after a `.` (it is not in another
-# module), a plain name also after one (it may be qualified in the text).
-function names_pattern(names, qualified::Bool)
-    before = qualified ? "[$(IDENTIFIER_CHAR).]" : "[$(IDENTIFIER_CHAR)]"
-    alternatives = join(("\\Q" * n * "\\E" for n in names), '|')
-    return Regex("(?<!$before)(?:$alternatives)(?![$(IDENTIFIER_CHAR)])")
-end
-
+# The name of `Module.name` without its module.
 last_part(name::AbstractString) = name[(something(findlast('.', name), 0) + 1):end]
 
 # ------------------------------------------------------------------ the types
@@ -260,18 +250,14 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     reason = computed_constants!(names, t, now)
     reason === nothing || return reason
     for m in trace.methods
-        occursin(MACRO_KEY, m.key) && any(in(names), m.refs) && return "a macro of the package reads a changed constant: $(m.key)"
+        is_macro(m) && any(in(names), m.refs) && return "a macro of the package reads a changed constant: $(m.key)"
     end
     for d in now, n in names
-        d.kind == TYPE_KIND && names_word(d.text, last_part(n)) &&
+        d.kind == TYPE_KIND && Symbol(last_part(n)) in d.uses &&
             return "a type definition names a changed constant: $(d.file): $(d.name)"
     end
     return names
 end
-
-# How the name of a macro shows in the key of its method: the type of the
-# macro `@m` is `var"#@m"` (`(::M.var"#@m")(::LineNumberNode, ::Module, ...)`).
-const MACRO_KEY = "var\"#@"
 
 # Whether `d` is `include("file.jl")` of a file of the package that exists
 # and that the recording has no definition of: an `include` that was added

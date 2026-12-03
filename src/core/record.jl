@@ -111,7 +111,8 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
     recorded = timed("digesting the methods") do
         RecordedMethod[RecordedMethod(method_key(names, m), get(() -> method_digest(names, m), r.digests, m),
-                           String(m.file), m.line, value_refs(t, m), string(m.module)) for m in methods]
+                           String(m.file), m.line, value_refs(t, m), string(m.module), type_names(t, m.sig),
+                           String(m.name)) for m in methods]
     end
     # Each type is named once; two types with the same text are one signature.
     signatures = RecordedSignature[]
@@ -126,17 +127,19 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     sigs = timed(() -> [signature_ids(u.signatures) for u in uses], "naming the signatures")
     snippets, bodies = timed(() -> (snippet_texts(items), [located_text(item.code) for item in items]),
         "reading the code of the test items")
+    meanings = timed(() -> [code_names(t, m, item) for (item, m) in zip(items, r.modules)],
+        "resolving the names of the code of the test items")
     recorded_items = RecordedItem[]
     queries = timed("finding what the test items ask of the method tables") do
         [sort!(unique!(String[u.queries; named_queries(item.code);
             (named_queries(snippets[name]) for name in item.setup if haskey(snippets, name))...])) for (item, u) in zip(items, uses)]
     end
-    for (item, outcome, u, s, body, q) in zip(items, outcomes, uses, sigs, bodies, queries)
+    for (item, outcome, u, s, body, q, n) in zip(items, outcomes, uses, sigs, bodies, queries, meanings)
         # The methods by id, each with how the edges first reached it.
         reached = sort!([id[m] => r for (m, r) in u.methods if haskey(id, m)]; by=first)
         parents = Int[r.from === nothing ? 0 : get(id, r.from, 0) for (_, r) in reached]
         push!(recorded_items, RecordedItem(item.name, item.file, item.line, item.noskip, outcome, first.(reached),
-            parents, Int[r.through for (_, r) in reached], s, item.setup, body, q))
+            parents, Int[r.through for (_, r) in reached], s, item.setup, body, q, n.refs, n.implicit))
     end
     loaded = timed("finding what ran when the package loaded") do
         # Assuming workloads, the compiled code is what loading the package

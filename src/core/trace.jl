@@ -1,4 +1,4 @@
-const TRACE_VERSION = "8"
+const TRACE_VERSION = "9"
 
 module Tag
 const VERSION = "V"
@@ -33,9 +33,11 @@ end
 """
     RecordedMethod
 
-A method of the package in the recorded run: its name (the text of its
+A method of the package in the recorded run: its key (the text of its
 signature), the digest of its code, where it is defined, what its code
-reads besides functions (`value_refs`), and its module.
+reads besides functions (`value_refs`), its module, the types and functions
+of the package that its signature names (`type_names`), and the name of its
+function (`@m` for a macro).
 """
 struct RecordedMethod
     key::String
@@ -45,10 +47,16 @@ struct RecordedMethod
     refs::Vector{String}
     # The module of the method (`Pkg.Inner`, `PkgExt`).
     mod::String
+    signature_names::Vector{String}
+    name::String
 end
 
-RecordedMethod(key::String, digest::String, file::String, line::Int, refs::Vector{String}) =
-    RecordedMethod(key, digest, file, line, refs, "")
+RecordedMethod(key::String, digest::String, file::String, line::Int, refs::Vector{String}, mod::String="") =
+    RecordedMethod(key, digest, file, line, refs, mod, String[], "")
+
+# Whether the function named `name` is a macro (`@m`).
+is_macro(name::Symbol) = startswith(String(name), '@')
+is_macro(m::RecordedMethod) = is_macro(Symbol(m.name))
 
 """
     RecordedItem
@@ -61,7 +69,8 @@ the test item, or from what its run dispatched), past `through[k]` nodes of
 the graph of edges in other modules (specializations, not methods: two of
 one method count twice).  `queries` is what it asks of the method tables or
 the names of modules, which its dispatch does not show (`table_query`,
-`named_queries`).
+`named_queries`).  `refs` and `implicit` are what its code and the code of
+its snippets mean (`CodeNames`).
 """
 struct RecordedItem
     name::String
@@ -76,11 +85,14 @@ struct RecordedItem
     setup::Vector{Symbol}
     body::String
     queries::Vector{String}
+    refs::Vector{String}
+    implicit::Vector{String}
 end
 
-# A test item that asks nothing of the method tables.
-RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signatures, setup, body) =
-    RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signatures, setup, body, String[])
+# A test item that asks nothing of the method tables and whose code names nothing.
+RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signatures, setup, body, queries=String[]) =
+    RecordedItem(name, file, line, noskip, outcome, methods, parents, through, signatures, setup, body, queries,
+        String[], String[])
 
 """
     Trace
@@ -120,6 +132,10 @@ read_ids(s::AbstractString) = isempty(s) ? Int[] : parse.(Int, split(s, ' '))
 list(v) = join((replace(string(x), '\\' => "\\\\", ' ' => "\\s") for x in v), ' ')
 read_list(s::AbstractString) = isempty(s) ? String[] : [replace(x, "\\s" => ' ', "\\\\" => '\\') for x in split(s, ' ')]
 
+# A call signature as the fields of a record (`Tag.SIGNATURE`), and back.
+signature_fields(s::RecordedSignature) = (Int(s.kind), field(s.callee), field(s.text), field(list(s.names)))
+read_signature(f) = RecordedSignature(CalleeKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4]), read_list(unfield(f[5])))
+
 function write_line(io::IO, tag::String, fields...)
     print(io, tag)
     for f in fields
@@ -149,11 +165,12 @@ function write_trace(path::AbstractString, t::Trace)
         end
         foreach(b -> write_line(io, Tag.BINDING, field(b.mod), field(String(b.name)), field(b.owner)), t.bindings)
         for m in t.methods
-            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)), field(m.mod))
+            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(list(m.refs)), field(m.mod),
+                field(list(m.signature_names)), field(m.name))
         end
         write_line(io, Tag.LOADED, ids(t.loaded))
         write_line(io, Tag.LOADED_CALLS, ids(t.loaded_calls))
-        foreach(s -> write_line(io, Tag.SIGNATURE, Int(s.kind), field(s.callee), field(s.text)), t.signatures)
+        foreach(s -> write_line(io, Tag.SIGNATURE, signature_fields(s)...), t.signatures)
         for name in sort!(collect(keys(t.snippets)))
             write_line(io, Tag.SNIPPET, field(String(name)), field(t.snippets[name]))
         end
@@ -161,7 +178,7 @@ function write_trace(path::AbstractString, t::Trace)
             o = i.outcome
             write_line(io, Tag.ITEM, field(i.name), field(i.file), i.line, i.noskip, o.passes, o.fails, o.errors,
                 o.broken, o.seconds, ids(i.methods), ids(i.signatures), field(list(i.setup)), field(i.body),
-                ids(i.parents), ids(i.through), field(list(i.queries)))
+                ids(i.parents), ids(i.through), field(list(i.queries)), field(list(i.refs)), field(list(i.implicit)))
         end
         foreach(((phase, seconds),) -> write_line(io, Tag.TIMING, field(phase), seconds), t.timing)
     end
@@ -204,20 +221,20 @@ function read_trace(path::AbstractString)
             push!(bindings, Binding(unfield(f[2]), Symbol(unfield(f[3])), unfield(f[4])))
         elseif tag == Tag.METHOD
             push!(methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_list(unfield(f[6])),
-                unfield(f[7])))
+                unfield(f[7]), read_list(unfield(f[8])), unfield(f[9])))
         elseif tag == Tag.LOADED
             append!(loaded, read_ids(f[2]))
         elseif tag == Tag.LOADED_CALLS
             append!(loaded_calls, read_ids(f[2]))
         elseif tag == Tag.SIGNATURE
-            push!(signatures, RecordedSignature(CalleeKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4])))
+            push!(signatures, read_signature(f))
         elseif tag == Tag.SNIPPET
             snippets[Symbol(unfield(f[2]))] = unfield(f[3])
         elseif tag == Tag.ITEM
             outcome = Outcome(parse(Int, f[6]), parse(Int, f[7]), parse(Int, f[8]), parse(Int, f[9]), parse(Float64, f[10]))
             push!(items, RecordedItem(unfield(f[2]), unfield(f[3]), parse(Int, f[4]), parse(Bool, f[5]), outcome,
                 read_ids(f[11]), read_ids(f[15]), read_ids(f[16]), read_ids(f[12]), Symbol.(read_list(unfield(f[13]))),
-                unfield(f[14]), read_list(unfield(f[17]))))
+                unfield(f[14]), read_list(unfield(f[17])), read_list(unfield(f[18])), read_list(unfield(f[19]))))
         elseif tag == Tag.TIMING
             push!(timing, unfield(f[2]) => parse(Float64, f[3]))
         else

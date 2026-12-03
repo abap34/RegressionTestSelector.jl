@@ -152,10 +152,10 @@ function extension_of(file::AbstractString, names)
 end
 
 # The extension among `names` that the recorded method `r` is of: by its
-# file, else by its module, else by its key, which names a function or type
-# of the extension (a method that a macro of another package wrote there,
-# with its own file: `Makie.@recipe`, `ChainRulesCore.@scalar_rule`), or
-# nothing.
+# file, else by its module, else by its signature, which names a function or
+# type of the extension (`signature_names`: a method that a macro of another
+# package wrote there, with its own file: `Makie.@recipe`,
+# `ChainRulesCore.@scalar_rule`), or nothing.
 function extension_of(r::RecordedMethod, names)
     name = extension_of(r.file, names)
     name === nothing || return name
@@ -163,8 +163,8 @@ function extension_of(r::RecordedMethod, names)
     for n in names
         root == n && return String(n)
     end
-    for n in names
-        occursin(Regex(string("(?<![A-Za-z0-9_])", n, "\\.")), r.key) && return String(n)
+    for n in names, q in r.signature_names
+        first(split(q, '.')) == n && return String(n)
     end
     return nothing
 end
@@ -300,7 +300,7 @@ end
 function write_loaded(path::AbstractString, code::LoadedCode)
     open(path, "w") do io
         foreach(key -> write_line(io, Tag.METHOD, field(key)), code.methods)
-        foreach(s -> write_line(io, Tag.SIGNATURE, Int(s.kind), field(s.callee), field(s.text)), code.signatures)
+        foreach(s -> write_line(io, Tag.SIGNATURE, signature_fields(s)...), code.signatures)
     end
     return path
 end
@@ -312,7 +312,7 @@ function read_loaded(path::AbstractString)
         if f[1] == Tag.METHOD
             push!(methods, unfield(f[2]))
         elseif f[1] == Tag.SIGNATURE
-            push!(signatures, RecordedSignature(CalleeKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4])))
+            push!(signatures, read_signature(f))
         end
     end
     return LoadedCode(methods, signatures)

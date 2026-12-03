@@ -358,7 +358,7 @@ function uses(g::EdgeGraph, d::Dispatched)
         q === nothing && continue
         # Evaluating `using M`, and lowering the code that a generator
         # returns, ask for names themselves, in Base: what `using` imports is
-        # followed by the names that the code names (`Changes.exports`), and a
+        # followed by the names that the code finds through it (`CodeNames`), and a
         # call of `names(M)` in the code is named (`named_queries`).  A
         # question about names counts when other code asked it.
         query_class(q) == MODULE_NAMES && !through_other_code(g, parent, i) && continue

@@ -1,18 +1,20 @@
 @testsnippet Decisions begin
     # A recording of one test item `i`, which used the method 1 and the call
-    # signature 1, and passed.
-    recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip,
-        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], "@test f(x) == 1")
+    # signature 1, and passed; its code means `P.f`, which it finds through
+    # `using P`, and `x` of its snippet.
+    recorded(; passed=true, noskip=false, refs=["P.f"], implicit=["f"]) = R.RecordedItem("i", "t.jl", 1, noskip,
+        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], "@test f(x) == 1", String[], refs, implicit)
     trace_with(r) = R.Trace("", String[], R.Definition[], R.Binding[],
-        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"])], Int[], Int[],
-        [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict(:S => "x = 1"),
+        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"], "P", ["P.T", "P.f"], "f")], Int[], Int[],
+        [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", ["P.T", "P.f"])], Dict(:S => "x = 1"),
         r === nothing ? R.RecordedItem[] : [r], Pair{String,Float64}[], (), String[], Pair{String,String}[])
     test_item(; noskip=false) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block))
     code = R.item_code(Dict(:S => "x = 1"), [:S], "@test f(x) == 1")
-    changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=nothing,
-        exports=nothing) =
+    changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=Set{String}(),
+        exported=String[]) =
         R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
-            R.Touched(Set(touched_methods), Set(touched_signatures), types), String[], exports, Pair{String,Vector{String}}[], String[], String[], false)
+            R.Touched(Set(touched_methods), Set(touched_signatures), types), exported, Pair{String,Vector{String}}[], String[],
+            String[], false)
     why(c; r=recorded(), item=test_item(), code=code) = R.why_runs(trace_with(r), r, item, code, c)
 end
 
@@ -48,9 +50,16 @@ end
     @test why(changes(reached=[1])) == "its calls may reach an added method"
     @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type or constant: P.f(::P.T)"
     @test why(changes(touched_signatures=[1])) == "its calls involve a changed type"
-    @test why(changes(types=R.names_pattern(["f"], false))) == "its code names a name that a changed type or constant reaches"
-    @test why(changes(types=R.names_pattern(["g"], false))) == ""
-    @test why(changes(exports=R.names_pattern(["f"], false))) == "its code names a name whose export changed"
+    @test why(changes(types=Set(["P.f"]))) == "its code names a name that a changed type or constant reaches"
+    @test why(changes(types=Set(["P.g"]))) == ""
+    @test why(changes(exported=["f"])) == "its code names a name whose export changed"
+    # `x` is a global of its snippet, which no export changes.
+    @test why(changes(exported=["x"])) == ""
+    # Code that could not be read means every name.
+    unknown = recorded(refs=[R.UNKNOWN_REFS], implicit=String[])
+    @test why(changes(types=Set(["P.g"])); r=unknown) == "its code names a name that a changed type or constant reaches"
+    @test why(changes(exported=["x"]); r=unknown) == "its code names a name whose export changed"
+    @test why(changes(); r=unknown) == ""
     # The first reason is given.
     @test why(changes(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"
     @test startswith(why(changes(changed=[1], touched_methods=[1])), "uses a changed method")
@@ -67,7 +76,7 @@ end
     end
     u = R.unfollowed("because")
     @test u.reason == "because" && isempty(u.methods.changed) && isempty(u.methods.added) && isempty(u.reached)
-    @test isempty(u.types) && isempty(u.exported) && u.exports === nothing
+    @test isempty(u.types) && isempty(u.exported) && isempty(u.touched.names)
     # Without a reason, the same test items are decided one by one.
     @test R.select(trace_with(nothing), changes(), items).scope === :some
 end
@@ -112,15 +121,30 @@ end
     end
 end
 
-@testitem "a recorded method of an extension is known by its file, else by the names in its key" setup=[Package] begin
-    method(key, file) = R.RecordedMethod(key, "digest", file, 1, String[])
+@testitem "a recorded method of an extension is known by its file, else by the names in its signature" setup=[Package] begin
+    method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, String[], "", signature_names, "f")
     names = ["PkgMakieExt", "PkgRandomExt"]
-    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl"), names) == "PkgMakieExt"
+    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl", ["PkgMakieExt.f"]), names) == "PkgMakieExt"
     # A macro of another package wrote it there, with the file of that package.
-    @test R.extension_of(method("kwcall(::NamedTuple, ::typeof(PkgMakieExt.plot), ::Vararg{Any})", "/d/Makie/src/recipes.jl"), names) == "PkgMakieExt"
-    @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl"), names) === nothing
-    # Or by its module: a method whose key names functions of others alone.
+    @test R.extension_of(method("kwcall(::NamedTuple, ::typeof(PkgMakieExt.plot), ::Vararg{Any})", "/d/Makie/src/recipes.jl",
+        ["PkgMakieExt.plot"]), names) == "PkgMakieExt"
+    # A type of another package whose name ends as the extension's is none of it.
+    @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl", ["Pkg.f"]), names) === nothing
+    # Or by its module: a method whose signature names functions of others alone.
     scalar_rule = R.RecordedMethod("ChainRulesCore.derivatives_given_output(::Any, ::typeof(Pkg.f), ::Number)", "digest",
-        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, String[], "PkgRandomExt")
+        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, String[], "PkgRandomExt", ["Pkg.f"], "derivatives_given_output")
     @test R.extension_of(scalar_rule, names) == "PkgRandomExt"
+end
+
+@testitem "a changed type touches the methods and calls whose signatures name it" setup=[Package, Decisions] begin
+    trace = trace_with(recorded())
+    touched = R.touched(trace, R.TypeChanges(["P.T"], Set(["P.T"]), nothing))
+    @test touched.methods == Set([1]) && touched.signatures == Set([1]) && touched.names == Set(["P.T"])
+    # The method reads the constant `P.C`; no signature names it.
+    touched = R.touched(trace, R.TypeChanges(String[], Set(["P.C"]), nothing))
+    @test touched.methods == Set([1]) && isempty(touched.signatures)
+    # A name that only ends as a recorded one is another.
+    touched = R.touched(trace, R.TypeChanges(["Q.P.T"], Set(["Q.P.T"]), nothing))
+    @test isempty(touched.methods) && isempty(touched.signatures)
+    @test R.touched(trace, R.TypeChanges()).names == Set{String}()
 end

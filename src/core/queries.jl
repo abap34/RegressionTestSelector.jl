@@ -140,16 +140,3 @@ function query_names!(found::Set{Symbol}, @nospecialize(x))
     end
     return found
 end
-
-"""
-    package_names(key, root) -> Vector{String}
-
-The qualified names of the types and functions of the package (under the
-module `root`) that the text `key` (of a signature) names (`P.f`,
-`P.Inner.T`).
-"""
-function package_names(text::AbstractString, root::AbstractString)
-    return unique!([String(m.match) for m in eachmatch(QUALIFIED_NAME, text) if startswith(m.match, root * '.')])
-end
-
-const QUALIFIED_NAME = r"[A-Za-z_][A-Za-z0-9_!]*(?:\.[A-Za-z_][A-Za-z0-9_!]*)+"

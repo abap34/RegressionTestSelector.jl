@@ -91,24 +91,29 @@ end
 
 What a change of the package's types touches in the recording: the methods
 that read a changed type or name one in their signature, the call
-signatures that name one, and a pattern for the code of a test item that
-names one.
+signatures that name one, and the changed names, which the code of a test
+item may mean (`CodeNames`).
 """
 struct Touched
     methods::Set{Int}
     signatures::Set{Int}
-    code::Union{Nothing,Regex}
+    names::Set{String}
 end
 
-Touched() = Touched(Set{Int}(), Set{Int}(), nothing)
+Touched() = Touched(Set{Int}(), Set{Int}(), Set{String}())
+
+# Whether the code of the recorded test item `r` could not be read (`CodeNames`).
+unknown_code(r::RecordedItem) = UNKNOWN_REFS in r.refs
+
+# Whether recorded names (`Module.name`, or `UNKNOWN_REFS`) have one of `changed`.
+means_any(names::Vector{String}, changed) = !isempty(changed) && (UNKNOWN_REFS in names || any(in(changed), names))
 
 function touched(trace::Trace, types::TypeChanges)
     isempty(types.names) && return Touched()
-    qualified = names_pattern(types.names, true)
     methods = Set{Int}(id for (id, m) in enumerate(trace.methods)
-                       if UNKNOWN_REFS in m.refs || any(in(types.names), m.refs) || occursin(qualified, m.key))
-    signatures = Set{Int}(id for (id, s) in enumerate(trace.signatures) if occursin(qualified, s.text))
-    return Touched(methods, signatures, names_pattern(unique!(map(last_part, collect(types.names))), false))
+                       if means_any(m.refs, types.names) || means_any(m.signature_names, types.names))
+    signatures = Set{Int}(id for (id, s) in enumerate(trace.signatures) if means_any(s.names, types.names))
+    return Touched(methods, signatures, types.names)
 end
 
 """
@@ -117,8 +122,7 @@ end
 Everything that changed since the recording that a test item may depend on:
 the types (`types`) and what they touch in the recording (`touched`); the
 methods, and the recorded call signatures that an added method may take
-over (`reached`); the names whose export changed (`exported`), with a
-pattern for the code of a test item that names one (`exports`).  `reason`
+over (`reached`); the names whose export changed (`exported`).  `reason`
 is set, and the rest is empty, when a change is one that the selection does
 not follow: every test item runs (`unfollowed`).
 """
@@ -129,9 +133,8 @@ struct Changes
     reached::Set{Int}
     touched::Touched
     exported::Vector{String}
-    exports::Union{Nothing,Regex}
-    # The methods added or gone, by name, each with the names of the types
-    # and functions of the package that it names (`package_names`): what
+    # The methods added or gone, by key, each with the names of the types
+    # and functions of the package that it names (`type_names`): what
     # changes the answers to the questions of `table_query` and
     # `named_queries` with `exported` (see `QueryClass`).
     added_or_gone::Vector{Pair{String,Vector{String}}}
@@ -150,7 +153,7 @@ end
 A change that the selection does not follow, for `reason`: every test item runs.
 """
 unfollowed(reason::String) = Changes(reason, TypeChanges(), MethodChanges(Set{Int}(), Pair{String,Method}[]), Set{Int}(),
-    Touched(), String[], nothing, Pair{String,Vector{String}}[], String[], String[], false)
+    Touched(), String[], Pair{String,Vector{String}}[], String[], String[], false)
 
 # Why the test item runs, or "".
 function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code::String, c::Changes)
@@ -158,7 +161,7 @@ function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code
     code == item_code(trace, r) || return "its code changed"
     passed(r.outcome) || return "failed in the recorded run"
     item.noskip && return "@noskip"
-    asked = asked_why(trace, r, code, c)
+    asked = asked_why(trace, r, c)
     isempty(asked) || return asked
     if !isempty(c.extension_load)
         i = findfirst(id -> extension_of(trace.methods[id], c.extension_load) !== nothing, r.methods)
@@ -174,10 +177,9 @@ function why_runs(trace::Trace, r::Union{Nothing,RecordedItem}, item::Item, code
     i = findfirst(in(c.touched.methods), r.methods)
     i === nothing || return string("uses a method that reads a changed type or constant: ", call_text(trace.methods[r.methods[i]].key))
     any(in(c.touched.signatures), r.signatures) && return "its calls involve a changed type"
-    names_type = c.touched.code
-    names_type !== nothing && occursin(names_type, code) && return "its code names a name that a changed type or constant reaches"
-    names_export = c.exports
-    names_export !== nothing && occursin(names_export, code) && return "its code names a name whose export changed"
+    means_any(r.refs, c.touched.names) && return "its code names a name that a changed type or constant reaches"
+    !isempty(c.exported) && (unknown_code(r) || any(in(c.exported), r.implicit)) &&
+        return "its code names a name whose export changed"
     return ""
 end
 
@@ -196,24 +198,19 @@ function run_all_reason(trace::Trace, t::Target)
     return nothing
 end
 
-# The methods added or gone since the recording, by name, with the names of
-# the package (under its modules `roots`) that each names.
-function added_or_gone(trace::Trace, methods::MethodChanges, by_key::Dict{String,Vector{Method}}, roots::Vector{String})
-    keys = sort!([first.(methods.added); [trace.methods[id].key for id in methods.changed if !haskey(by_key, trace.methods[id].key)]])
-    return Pair{String,Vector{String}}[key => unique!(reduce(vcat, (package_names(key, r) for r in roots))) for key in keys]
+# The methods added or gone since the recording, by key, with the types and
+# functions of the package that the signature of each names (`type_names`).
+function added_or_gone(trace::Trace, t::Target, methods::MethodChanges, by_key::Dict{String,Vector{Method}})
+    added = Pair{String,Vector{String}}[key => type_names(t, m.sig) for (key, m) in methods.added]
+    gone = Pair{String,Vector{String}}[trace.methods[id].key => trace.methods[id].signature_names
+                                       for id in methods.changed if !haskey(by_key, trace.methods[id].key)]
+    return sort!([added; gone]; by=first)
 end
 
-# Whether the text `text` holds `name` (a name, or a qualified name) as a whole word.
-names_word(text::AbstractString, name::AbstractString) =
-    occursin(Regex(string("(?<![A-Za-z0-9_!.])", replace(name, "." => "\\."), "(?![A-Za-z0-9_!])")), text)
-
-# Whether the test item names the qualified name `name` of the package: its
-# code by the whole name, or by its last part (it may have imported it), or a
-# call that it made by the whole name.
-function names_in_item(trace::Trace, r::RecordedItem, code::String, name::String)
-    (names_word(code, name) || names_word(code, last(split(name, '.')))) && return true
-    return any(id -> names_word(trace.signatures[id].text, name), r.signatures)
-end
+# Whether the test item names `name` (`Module.name`) of the package: its code
+# means it (`CodeNames`), or a call that it made names it.
+names_in_item(trace::Trace, r::RecordedItem, name::String) =
+    means_any(r.refs, (name,)) || any(id -> name in trace.signatures[id].names, r.signatures)
 
 # Whether one of `names`, of a module of the package, is a type alias (`const
 # V = Vector{Float64}`), or no longer exists, which `show` may print a type by.
@@ -230,17 +227,18 @@ function exports_alias(t::Target, names::Vector{String})
 end
 
 # Whether the test item may print the name `name` (unqualified): its code
-# names it, or a call that it made or a method that it used, also qualified.
-function printed_in_item(trace::Trace, r::RecordedItem, code::String, name::String)
-    word = Regex(string("(?<![A-Za-z0-9_!])\\Q", name, "\\E(?![A-Za-z0-9_!])"))
-    occursin(word, code) && return true
-    any(id -> occursin(word, trace.signatures[id].text), r.signatures) && return true
-    return any(id -> occursin(word, trace.methods[id].key), r.methods)
+# means a global by that name, or finds it through `using`, or a call that it
+# made or a method that it used names one.
+function printed_in_item(trace::Trace, r::RecordedItem, name::String)
+    named(names) = UNKNOWN_REFS in names || any(q -> last_part(q) == name, names)
+    (named(r.refs) || name in r.implicit) && return true
+    any(id -> named(trace.signatures[id].names), r.signatures) && return true
+    return any(id -> named(trace.methods[id].signature_names), r.methods)
 end
 
 # Why the test item runs for what it asks of the method tables or the names
 # of modules (`QueryClass`), or "".
-function asked_why(trace::Trace, r::RecordedItem, code::String, c::Changes)
+function asked_why(trace::Trace, r::RecordedItem, c::Changes)
     for q in r.queries
         class = query_class(q)
         if class == WHOLE_TABLE
@@ -252,7 +250,7 @@ function asked_why(trace::Trace, r::RecordedItem, code::String, c::Changes)
                 # Base, for the types of the values of the test item: a method
                 # of a function of the package answers none of it.
                 reached_query(q) && own_callee(key, c.package) && continue
-                any(name -> names_in_item(trace, r, code, name), names) || continue
+                any(name -> names_in_item(trace, r, name), names) || continue
                 return string("it asks of ", q, ", and a method that it may ask about was added or is gone: ", call_text(key))
             end
         elseif class == MODULE_NAMES
@@ -261,7 +259,7 @@ function asked_why(trace::Trace, r::RecordedItem, code::String, c::Changes)
         elseif class == PRINTED_NAMES
             # `show` prints a type by a visible alias of it.
             c.alias_exported && return string("it asks of ", q, ", and the export of a type alias changed")
-            i = findfirst(name -> printed_in_item(trace, r, code, name), c.exported)
+            i = findfirst(name -> printed_in_item(trace, r, name), c.exported)
             i === nothing && continue
             return string("it asks of ", q, ", and the export of a name that it may print changed: ", c.exported[i])
         end
@@ -304,9 +302,11 @@ that calls a macro only defines methods, it is followed by them
 (`ASSUME_MACROS`), and a test item that calls a macro dispatches it.
 """
 function macro_reason(trace::Trace, methods::MethodChanges, by_key::Dict{String,Vector{Method}}, now::Vector{Definition})
-    keys = filter!(key -> occursin(MACRO_KEY, key), [[trace.methods[id].key for id in methods.changed]; first.(methods.added)])
-    isempty(keys) && return nothing
-    changed = Set{Symbol}(macro_name(key) for key in keys)
+    macros = filter!(is_macro ∘ last, Pair{String,Symbol}[[trace.methods[id].key => Symbol(trace.methods[id].name)
+                                                           for id in methods.changed]; [key => m.name for (key, m) in methods.added]])
+    isempty(macros) && return nothing
+    keys = first.(macros)
+    changed = Set{Symbol}(last.(macros))
     own = [m for ms in values(by_key) for m in ms]
     named = any(m -> !(m.name in changed) && names_any(m, changed), own)
     calls = named ? Set{Symbol}(m.name for m in own if startswith(String(m.name), '@')) : changed
@@ -318,10 +318,6 @@ function macro_reason(trace::Trace, methods::MethodChanges, by_key::Dict{String,
     end
     return nothing
 end
-
-# The name of the macro of a method whose key has `MACRO_KEY` (`@m`).
-macro_name(key::AbstractString) = Symbol(match(MACRO_NAME, key).captures[1])
-const MACRO_NAME = r"var\"#(@[^\"]+)\""
 
 # Whether the lowered code of `m` has one of `names`, also quoted.
 function names_any(m::Method, names::Set{Symbol})
@@ -410,8 +406,8 @@ function changes_since(trace::Trace, t::Target)
                           call_text(trace.signatures[id].text))
     end
     exported = changed_exports(trace, now)
-    return Changes(nothing, types, methods, reached, touch, exported, isempty(exported) ? nothing : names_pattern(exported, false),
-        added_or_gone(trace, methods, by_key, own_module_names(t)), own_module_names(t),
+    return Changes(nothing, types, methods, reached, touch, exported, added_or_gone(trace, t, methods, by_key),
+        own_module_names(t),
         isempty(methods.changed) && isempty(methods.added) && isempty(constants) ? String[] : extensions_with_load_code(t, now),
         exports_alias(t, exported))
 end

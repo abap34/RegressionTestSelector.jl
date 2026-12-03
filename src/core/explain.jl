@@ -266,10 +266,9 @@ function code_rows(trace::Trace, r::RecordedItem, item::Item, snippets::Dict{Sym
     end
     body = located_text(item.code)
     r.body == body || push!(rows, (text="its body", note="changed"))
-    code = item_code(snippets, item.setup, body)
-    for (pattern, what) in ((c.touched.code, "which a changed type reaches"), (c.exports, "whose export changed"))
-        pattern === nothing && continue
-        found = unique!(String[m.match for m in eachmatch(pattern, code)])
+    for (names, changed, what) in ((r.refs, c.touched.names, "which a changed type reaches"),
+                                   (r.implicit, c.exported, "whose export changed"))
+        found = String[n for n in names if n in changed]
         isempty(found) || push!(rows, (text=string("names ", join(found, ", ")), note=what))
     end
     return rows

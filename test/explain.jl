@@ -4,20 +4,21 @@
     items = [R.Item("a", "/p/test/runtests.jl", 2, Symbol[], false, :(@test f(x) == 1)),
         R.Item("b", "/p/test/runtests.jl", 5, Symbol[], false, :(@test g() == 1))]
     # Each of its methods reached from its run, unless `parents` and `through` say otherwise.
-    recorded_item(item, outcome, methods, signatures; parents=zeros(Int, length(methods)), through=parents .* 0) =
+    recorded_item(item, outcome, methods, signatures; parents=zeros(Int, length(methods)), through=parents .* 0,
+                  refs=String[], implicit=String[]) =
         R.RecordedItem(item.name, item.file, item.line, false, outcome, methods, parents, through, signatures,
-            item.setup, R.located_text(item.code))
+            item.setup, R.located_text(item.code), String[], refs, implicit)
     const TRACE = R.Trace("1.15", String[], R.Definition[], R.Binding[],
         [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3, String[]),
             R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4, String[])], Int[], Int[],
         [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict{Symbol,String}(),
-        [recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]),
+        [recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]; refs=["P.T", "P.f"], implicit=["f", "x"]),
             recorded_item(items[2], R.Outcome(1, 0, 0, 0, 0.25), [2], Int[])],
         Pair{String,Float64}[], (), String[], Pair{String,String}[])
     # What a change of the method 1 does; P is not loaded here, so that
     # method is gone.
     const CHANGED = R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set([1]), Pair{String,Method}[]), Set{Int}(),
-        R.Touched(), String[], nothing, Pair{String,Vector{String}}[], String[], String[], false)
+        R.Touched(), String[], Pair{String,Vector{String}}[], String[], String[], false)
     lines_of(f, args...) = split(sprint(f, args...), '\n')
     # A test item "t" whose run reached f, whose code leads to g, and to h
     # past three nodes of other modules; it called f, and `sum` with g.
@@ -143,7 +144,7 @@ end
     item = R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1))
     # h is gone; a call of `sum` names a changed type.
     changes = R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set([3]), Pair{String,Method}[]), Set{Int}(),
-        R.Touched(Set{Int}(), Set([2]), nothing), String[], nothing, Pair{String,Vector{String}}[], String[], String[], false)
+        R.Touched(Set{Int}(), Set([2]), Set{String}()), String[], Pair{String,Vector{String}}[], String[], String[], false)
     notes = R.Notes(TREE, t, changes)
     hot = Set{Int}()
     R.leading_to_changes!(hot, R.MethodTree(TREE.items[1]), notes)
@@ -223,7 +224,7 @@ end
     # The names in its code that a change reaches.
     r = TRACE.items[1]
     names_f = R.Changes(nothing, R.TypeChanges(), CHANGED.methods, Set{Int}(), R.Touched(Set{Int}(), Set{Int}(),
-        R.names_pattern(["f", "T"], false)), ["x"], R.names_pattern(["x"], false), Pair{String,Vector{String}}[], String[], String[], false)
+        Set(["P.f", "P.T", "P.g"])), ["x", "y"], Pair{String,Vector{String}}[], String[], String[], false)
     @test rows(item(); c=names_f) ==
-          [(text="names f", note="which a changed type reaches"), (text="names x", note="whose export changed")]
+          [(text="names P.T, P.f", note="which a changed type reaches"), (text="names x", note="whose export changed")]
 end
