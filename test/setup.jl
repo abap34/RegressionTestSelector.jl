@@ -87,6 +87,8 @@ end
 
     # The recording of the package at `pkg`.
     recording(pkg) = R.read_trace(R.recording_file(pkg, R.TRACE_FILE))
+    # What the recorded test item `name` asks of the method tables or the names of modules.
+    queries_of(trace, name) = R.recorded(trace, R.Reflection())[findfirst(i -> i.name == name, trace.items)]
 
     """
         read_plan(report) -> NamedTuple

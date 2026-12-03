@@ -1,7 +1,7 @@
 @testsnippet Traces begin
     # A recording that holds `definitions` and nothing else.
-    trace_of(definitions::Vector{R.Definition}) = R.Trace("", String[], definitions, R.Binding[], R.RecordedMethod[],
-        Int[], Int[], R.RecordedSignature[], Dict{Symbol,String}(), R.RecordedItem[], Pair{String,Float64}[], (), String[], Pair{String,String}[])
+    trace_of(definitions::Vector{R.Definition}) =
+        R.Trace(; records=(R.Definitions() => R.DefinitionsRecord(definitions, Vector{String}[], Vector{String}[]),))
     definitions_of(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ""), Meta.parseall(code)).definitions
 end
 
@@ -30,11 +30,12 @@ end
     # What it asks of the method tables and the names of modules, by the
     # functions that it means, not by their names.
     asks(code) = meant(code).queries
-    @test asks(:(@test hasmethod(read_trace, Tuple{String}))) == ["methods: hasmethod"]
-    @test asks(:(@test_throws MethodError read_trace(1))) == ["methods: MethodError"]
-    @test asks(:(@test Base.isexported(RegressionTestSelector, :Item))) == ["names: isexported"]
-    @test asks(:(@isdefined S)) == ["names: @isdefined"]
-    @test asks(:(m = Base.methods; m(sum))) == ["methods: methods"]     # by another name
+    @test asks(:(@test hasmethod(read_trace, Tuple{String}))) == [R.Query(R.SOME_METHODS, "hasmethod")]
+    @test asks(:(@test_throws MethodError read_trace(1))) == [R.Query(R.SOME_METHODS, "MethodError")]
+    @test asks(:(@test Base.isexported(RegressionTestSelector, :Item))) == [R.Query(R.MODULE_NAMES, "isexported")]
+    @test asks(:(@isdefined S)) == [R.Query(R.MODULE_NAMES, "@isdefined")]
+    @test asks(:(m = Base.methods; m(sum))) == [R.Query(R.SOME_METHODS, "methods")]     # by another name
+    @test R.query_text(only(asks(:(hasmethod(sum, Tuple{}))))) == "methods: hasmethod"
     @test isempty(asks(:(methods = 1; x = (names = 2,); x.names)))    # a local variable, a field
     # Code whose macro cannot be expanded means every name and asks every question.
     @test meant(:(@broken)).refs == [R.UNKNOWN_REFS]

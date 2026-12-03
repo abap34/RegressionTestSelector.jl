@@ -352,7 +352,7 @@ end
             """)
         environments = [joinpath(dir, "items", "ExtraPkg")]
         @test record!(pkg; extra=environments).ok
-        by = Dict(d.id.name => d.loaded_by for d in recording(pkg).environment)
+        by = Dict(d.id.name => d.loaded_by for d in R.recorded(recording(pkg), R.Environment()).packages)
         @test by["ExtraPkg"] == R.LOADED_BY_ITEMS && by["RegressionTestSelector"] == R.LOADED_BY_TESTS
         @test !haskey(by, "CasePkg")
         @test planned(pkg; extra=environments).scope == "none"

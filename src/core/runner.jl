@@ -149,11 +149,11 @@ function run_declared()
                 error("no recording in ", trace_file, ": record with ", ENV_MODE, "=", MODE_VALUES[MODE_RECORD])
             trace = read_trace(trace_file)
             target = Target(package)
-            changes = changes_since(trace, target)
+            changes = changes_since(trace, target, items)
             selection = select(trace, changes, items)
             seconds = time() - started
             write_report(recording_file(dir, REPORT_FILE), selection, items, seconds)
-            vars.explain == EXPLAIN_ON && explain(stdout, trace, target, items, changes, selection)
+            vars.explain == EXPLAIN_ON && explain(stdout, trace, items, changes, selection)
             vars.mode == MODE_PLAN && return true
             chosen = Item[item for item in ordered if selection.decisions[item.name].run]
             @info "RegressionTestSelector: $(length(chosen)) of $(length(items)) test items run" selection.scope selection.reason

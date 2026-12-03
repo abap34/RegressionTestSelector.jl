@@ -208,7 +208,7 @@ struct Uses
     # algorithm, which is most of the time of a recording.
     signatures::Base.IdSet{Any}
     # What the code that it reaches asks of the method tables (`table_query`).
-    queries::Vector{String}
+    queries::Vector{Query}
     # What it reaches besides the package (`Crossing`).
     crossing::Crossing
 end
@@ -345,7 +345,7 @@ function uses(g::EdgeGraph, d::Dispatched)
     for sig in d.signatures
         involved(g.target, sig) && push!(signatures, sig)
     end
-    queries = Set{String}()
+    queries = Set{Query}()
     parent = Dict(order)
     # What the roots reach without lowering code (`reached_avoiding`), and
     # without printing names either, when it is needed.
@@ -361,10 +361,10 @@ function uses(g::EdgeGraph, d::Dispatched)
         # followed by the names that the code finds through it (`CodeNames`), and a
         # call of `names(M)` in the code is one that it means (`CodeNames`).  A
         # question about names counts when other code asked it.
-        query_class(q) == MODULE_NAMES && !through_other_code(g, parent, i) && continue
+        q.class == MODULE_NAMES && !through_other_code(g, parent, i) && continue
         plain === nothing && (plain = reached_avoiding(j -> is_lowering(g, j), g, order))
         i in plain || continue
-        if query_class(q) == MODULE_NAMES
+        if q.class == MODULE_NAMES
             # `show` asks whether a name that it prints is visible, to
             # qualify it or not, and which type alias names a type.
             unprinted === nothing && (unprinted = reached_avoiding(j -> is_lowering(g, j) || is_printing(g, j), g, order))
@@ -372,7 +372,7 @@ function uses(g::EdgeGraph, d::Dispatched)
         end
         push!(queries, q)
     end
-    return Uses(reached_methods(g, order), signatures, sort!(collect(queries)), crossing(g, d, order))
+    return Uses(reached_methods(g, order), signatures, sort!(collect(queries); by=query_order), crossing(g, d, order))
 end
 
 # The modules that lower code.  When a generated function is first called

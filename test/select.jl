@@ -1,20 +1,34 @@
 @testsnippet Decisions begin
     # A recording of one test item `i`, which used the method 1 and the call
-    # signature 1, and passed; its code means `P.f`, which it finds through
-    # `using P`, and `x` of its snippet.
-    recorded(; passed=true, noskip=false, refs=["P.f"], implicit=["f"]) = R.RecordedItem("i", "t.jl", 1, noskip,
-        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], "@test f(x) == 1", String[], refs, implicit)
-    trace_with(r) = R.Trace("", String[], R.Definition[], R.Binding[],
-        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, ["P.C"], "P", ["P.T", "P.f"], "f")], Int[], Int[],
-        [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", ["P.T", "P.f"])], Dict(:S => "x = 1"),
-        r === nothing ? R.RecordedItem[] : [r], Pair{String,Float64}[], (), String[], Pair{String,String}[])
-    test_item(; noskip=false) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block))
-    code = R.item_code(Dict(:S => "x = 1"), [:S], "@test f(x) == 1")
-    changes(; changed=Int[], reached=Int[], touched_methods=Int[], touched_signatures=Int[], types=Set{String}(),
-        exported=String[]) =
-        R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set(changed), Pair{String,Method}[]), Set(reached),
-            R.Touched(Set(touched_methods), Set(touched_signatures), types), exported, R.AddedOrGone[], String[], false)
-    why(c; r=recorded(), item=test_item(), code=code) = R.why_runs(trace_with(r), r, item, code, c)
+    # signature 1, after the snippet S, and passed; its code means `P.f`,
+    # which it finds through `using P`, and `x` of its snippet.
+    test_item(; noskip=false, body=:(@test f(x) == 1)) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block, body))
+    recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip, R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0),
+        [1], [0], [0], [1], [:S], R.located_text(test_item().code))
+    function trace_with(r; refs=["P.f"], implicit=["f"], known=true)
+        items = r === nothing ? R.RecordedItem[] : [r]
+        return R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, "P", ["P.T", "P.f"])],
+            signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", ["P.T", "P.f"])],
+            snippets=Dict(:S => "x = 1"), items,
+            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], [["P.C"]], [refs for _ in items]),
+                R.Exports() => R.ExportsRecord([implicit for _ in items], BitVector([known for _ in items]))))
+    end
+    const T = R.Target(RegressionTestSelector)
+    const NAMES = R.Names(T)
+    # What the handlers of the core and the definitions and exports found.
+    dispatch(; changed=Int[], reached=Int[]) = R.Dispatch() => R.DispatchChanges(
+        R.MethodChanges(Set(changed), Pair{String,Method}[]), Dict{String,Vector{Method}}(), Set{Int}(), Set(reached),
+        R.TypeReader(NAMES), NAMES)
+    definitions(; touched_methods=Int[], touched_signatures=Int[], types=Set{String}()) = R.Definitions() =>
+        R.DefinitionChanges(R.TypeChanges(), Set{String}(), R.Touched(Set(touched_methods), Set(touched_signatures), types))
+    exports(names) = R.Exports() => R.ExportChanges(names, false)
+    # Why the test item `item`, declared now with `snippets`, runs, given its
+    # recording `r` (nothing: none) and what the handlers in `found` found.
+    function why(found...; r=recorded(), item=test_item(), snippets=Dict(:S => "x = 1"), trace=trace_with(r))
+        ctx = R.Comparison(trace, T, [item], snippets, R.Definition[], NAMES, Any[])
+        c = R.Changes(R.ItemState() => R.change(R.ItemState(), ctx), found...)
+        return R.select(trace, c, [item]).decisions[item.name].why
+    end
 end
 
 @testitem "the first element that is not in another collection" setup=[Package] begin
@@ -36,32 +50,31 @@ end
 end
 
 @testitem "why a test item runs, in order" setup=[Package, Decisions] begin
-    none = changes()
-    @test why(none) == ""
-    @test why(none; r=nothing) == "new test item"
-    @test why(none; code="@test f(x) == 2") == "its code changed"
+    @test why() == ""
+    @test why(; r=nothing) == "new test item"
+    @test why(; item=test_item(body=:(@test f(x) == 2))) == "its code changed"
     # A snippet is part of the code.
-    @test why(none; code=R.item_code(Dict(:S => "x = 2"), [:S], "@test f(x) == 1")) == "its code changed"
-    @test why(none; r=recorded(passed=false)) == "failed in the recorded run"
-    @test why(none; item=test_item(noskip=true)) == "@noskip"
-    @test startswith(why(changes(changed=[1])), "uses a changed method: P.f(::P.T) (src/P.jl:3)")
-    @test why(changes(changed=[2])) == ""       # a method that it did not use
-    @test why(changes(reached=[1])) == "its calls may reach an added method"
-    @test why(changes(touched_methods=[1])) == "uses a method that reads a changed type or constant: P.f(::P.T)"
-    @test why(changes(touched_signatures=[1])) == "its calls involve a changed type"
-    @test why(changes(types=Set(["P.f"]))) == "its code names a name that a changed type or constant reaches"
-    @test why(changes(types=Set(["P.g"]))) == ""
-    @test why(changes(exported=["f"])) == "its code names a name whose export changed"
+    @test why(; snippets=Dict(:S => "x = 2")) == "its code changed"
+    @test why(; r=recorded(passed=false)) == "failed in the recorded run"
+    @test why(; item=test_item(noskip=true)) == "@noskip"
+    @test startswith(why(dispatch(changed=[1])), "uses a changed method: P.f(::P.T) (src/P.jl:3)")
+    @test why(dispatch(changed=[2])) == ""       # a method that it did not use
+    @test why(dispatch(reached=[1])) == "its calls may reach an added method"
+    @test why(definitions(touched_methods=[1])) == "uses a method that reads a changed type or constant: P.f(::P.T)"
+    @test why(definitions(touched_signatures=[1])) == "its calls involve a changed type"
+    @test why(definitions(types=Set(["P.f"]))) == "its code names a name that a changed type or constant reaches"
+    @test why(definitions(types=Set(["P.g"]))) == ""
+    @test why(exports(["f"])) == "its code names a name whose export changed"
     # `x` is a global of its snippet, which no export changes.
-    @test why(changes(exported=["x"])) == ""
+    @test why(exports(["x"])) == ""
     # Code that could not be read means every name.
-    unknown = recorded(refs=[R.UNKNOWN_REFS], implicit=String[])
-    @test why(changes(types=Set(["P.g"])); r=unknown) == "its code names a name that a changed type or constant reaches"
-    @test why(changes(exported=["x"]); r=unknown) == "its code names a name whose export changed"
-    @test why(changes(); r=unknown) == ""
-    # The first reason is given.
-    @test why(changes(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"
-    @test startswith(why(changes(changed=[1], touched_methods=[1])), "uses a changed method")
+    unknown = trace_with(recorded(); refs=[R.UNKNOWN_REFS], implicit=String[], known=false)
+    @test why(definitions(types=Set(["P.g"])); trace=unknown) == "its code names a name that a changed type or constant reaches"
+    @test why(exports(["x"]); trace=unknown) == "its code names a name whose export changed"
+    @test why(; trace=unknown) == ""
+    # The first reason is given, in the order of the handlers.
+    @test why(dispatch(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"
+    @test startswith(why(dispatch(changed=[1]), definitions(touched_methods=[1])), "uses a changed method")
 end
 
 @testitem "a selection that runs everything says why for every test item" setup=[Package, Decisions] begin
@@ -74,10 +87,9 @@ end
         @test sort!(collect(keys(s.decisions))) == ["a", "b"]
     end
     u = R.unfollowed("because")
-    @test u.reason == "because" && isempty(u.methods.changed) && isempty(u.methods.added) && isempty(u.reached)
-    @test isempty(u.types) && isempty(u.exported) && isempty(u.touched.names)
-    # Without a reason, the same test items are decided one by one.
-    @test R.select(trace_with(nothing), changes(), items).scope === :some
+    @test u.reason == "because" && isempty(u.found) && R.changed(u, R.Dispatch()) === nothing
+    # Without a reason, the same test items are decided one by one: new ones.
+    @test R.select(trace_with(nothing), R.Changes(), items).scope === :some
 end
 
 @testitem "the report of a selection" setup=[Package] begin
@@ -121,7 +133,7 @@ end
 end
 
 @testitem "a recorded method of an extension is known by its file, else by the names in its signature" setup=[Package] begin
-    method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, String[], "", signature_names, "f")
+    method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, "", signature_names)
     names = ["PkgMakieExt", "PkgRandomExt"]
     @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl", ["PkgMakieExt.f"]), names) == "PkgMakieExt"
     # A macro of another package wrote it there, with the file of that package.
@@ -131,7 +143,7 @@ end
     @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl", ["Pkg.f"]), names) === nothing
     # Or by its module: a method whose signature names functions of others alone.
     scalar_rule = R.RecordedMethod("ChainRulesCore.derivatives_given_output(::Any, ::typeof(Pkg.f), ::Number)", "digest",
-        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, String[], "PkgRandomExt", ["Pkg.f"], "derivatives_given_output")
+        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, "PkgRandomExt", ["Pkg.f"])
     @test R.extension_of(scalar_rule, names) == "PkgRandomExt"
 end
 

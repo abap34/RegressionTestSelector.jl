@@ -1,37 +1,40 @@
 @testsnippet Explained begin
-    # A recording of a package P under /p: the test item "a" reached the
-    # method f(::P.T) and called it, after the snippet S; "b" reached g().
+    # A recording of a package P under /p, by Julia 1.15: the test item "a"
+    # reached the method f(::P.T) and called it, and its code means P.T and
+    # P.f, and finds f and x through `using`; "b" reached g().
     items = [R.Item("a", "/p/test/runtests.jl", 2, Symbol[], false, :(@test f(x) == 1)),
         R.Item("b", "/p/test/runtests.jl", 5, Symbol[], false, :(@test g() == 1))]
     # Each of its methods reached from its run, unless `parents` and `through` say otherwise.
-    recorded_item(item, outcome, methods, signatures; parents=zeros(Int, length(methods)), through=parents .* 0,
-                  refs=String[], implicit=String[]) =
+    recorded_item(item, outcome, methods, signatures; parents=zeros(Int, length(methods)), through=parents .* 0) =
         R.RecordedItem(item.name, item.file, item.line, false, outcome, methods, parents, through, signatures,
-            item.setup, R.located_text(item.code), String[], refs, implicit)
-    const TRACE = R.Trace("1.15", String[], R.Definition[], R.Binding[],
-        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3, String[]),
-            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4, String[])], Int[], Int[],
-        [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")], Dict{Symbol,String}(),
-        [recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]; refs=["P.T", "P.f"], implicit=["f", "x"]),
+            item.setup, R.located_text(item.code))
+    julia(version) = R.Environment() => R.EnvironmentRecord(version, R.Dependency[])
+    const TRACE = R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3),
+            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4)],
+        signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")],
+        items=[recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]),
             recorded_item(items[2], R.Outcome(1, 0, 0, 0, 0.25), [2], Int[])],
-        Pair{String,Float64}[], (), String[], Pair{String,String}[])
-    # What a change of the method 1 does; P is not loaded here, so that
-    # method is gone.
-    const CHANGED = R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set([1]), Pair{String,Method}[]), Set{Int}(),
-        R.Touched(), String[], R.AddedOrGone[], String[], false)
+        records=(julia("1.15"),
+            R.Definitions() => R.DefinitionsRecord(R.Definition[], [String[], String[]], [["P.T", "P.f"], String[]]),
+            R.Exports() => R.ExportsRecord([["f", "x"], String[]], trues(2))))
+    const T = R.Target(RegressionTestSelector)
+    const NAMES = R.Names(T)
+    # What `Dispatch` finds when the recorded methods `changed` changed; P is
+    # not loaded here, so they are gone.
+    dispatch(changed) = R.Dispatch() => R.DispatchChanges(R.MethodChanges(Set(changed), Pair{String,Method}[]),
+        Dict{String,Vector{Method}}(), Set{Int}(), Set{Int}(), R.TypeReader(NAMES), NAMES)
+    const CHANGED = R.Changes(dispatch([1]))
     lines_of(f, args...) = split(sprint(f, args...), '\n')
     # A test item "t" whose run reached f, whose code leads to g, and to h
     # past three nodes of other modules; it called f, and `sum` with g.
-    const TREE = R.Trace("1.15", String[], R.Definition[], R.Binding[],
-        [R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3, String[]),
-            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4, String[]),
-            R.RecordedMethod("Tuple{typeof(P.h), Core.Any}", "d3", "/p/src/P.jl", 5, String[])], Int[], Int[],
-        [R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}"),
+    const TREE = R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3),
+            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4),
+            R.RecordedMethod("Tuple{typeof(P.h), Core.Any}", "d3", "/p/src/P.jl", 5)],
+        signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}"),
             R.RecordedSignature(R.FUNCTION, "typeof(Base.sum)", "Tuple{typeof(Base.sum), typeof(P.g), Core.Array{P.T, 1}}")],
-        Dict{Symbol,String}(),
-        [recorded_item(R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1)),
+        items=[recorded_item(R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1)),
             R.Outcome(1, 0, 0, 0, 0.5), [1, 2, 3], [1, 2]; parents=[0, 1, 1], through=[0, 0, 3])],
-        Pair{String,Float64}[], (), String[], Pair{String,String}[])
+        records=(julia("1.15"),))
 end
 
 @testitem "a signature written as a call" setup=[Package] begin
@@ -81,9 +84,9 @@ end
     @test layout.own_calls == [true]
     # The widest method, after the mark of a root.
     @test layout.width == length("P.f(::P.T)")
-    @test R.shown(layout, "uses a changed method: P.f(::P.T) (/p/src/P.jl:3)") ==
+    @test R.relative_paths(layout, "uses a changed method: P.f(::P.T) (/p/src/P.jl:3)") ==
           "uses a changed method: P.f(::P.T) (src/P.jl:3)"
-    @test R.shown(layout, "/q/src/Q.jl:1") == "/q/src/Q.jl:1"
+    @test R.relative_paths(layout, "/q/src/Q.jl:1") == "/q/src/Q.jl:1"
 end
 
 @testitem "the outcome of a test item in words" setup=[Package] begin
@@ -105,11 +108,11 @@ end
     # Nothing is marked.
     @test !any(l -> occursin(R.MARK, l), lines)
     # A test item that failed or errored, and the count of them.
-    failing = R.Trace(TRACE.julia, TRACE.environment, TRACE.definitions, TRACE.bindings, TRACE.methods, TRACE.loaded,
-        TRACE.loaded_calls, TRACE.signatures, TRACE.snippets,
-        [TRACE.items[1], recorded_item(items[2], R.Outcome(1, 1, 0, 0, 0.25), [2], Int[]),
+    failing = R.Trace(; methods=TRACE.methods, signatures=TRACE.signatures,
+        items=[TRACE.items[1], recorded_item(items[2], R.Outcome(1, 1, 0, 0, 0.25), [2], Int[]),
             recorded_item(R.Item("c", "/p/test/runtests.jl", 9, Symbol[], false, :(@test h())), R.Outcome(0, 0, 1, 0, 0.125),
-                Int[], Int[])], TRACE.timing, TRACE.assume, TRACE.dependents, TRACE.extensions)
+                Int[], Int[])],
+        records=(julia("1.15"),))
     lines = lines_of(show, MIME"text/plain"(), failing)
     @test lines[1] == "A recording of 3 test items, by Julia 1.15  ✓ 1 passed  ✗ 2 failed"
     @test lines[5] == "  ✗ b  test/runtests.jl:5  1 passed, 1 failed in 0.25 s"
@@ -143,13 +146,13 @@ end
     t = R.Target(RegressionTestSelector)
     item = R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1))
     # h is gone; a call of `sum` names a changed type.
-    changes = R.Changes(nothing, R.TypeChanges(), R.MethodChanges(Set([3]), Pair{String,Method}[]), Set{Int}(),
-        R.Touched(Set{Int}(), Set([2]), Set{String}()), String[], R.AddedOrGone[], String[], false)
-    notes = R.Notes(TREE, t, changes)
+    changes = R.Changes(dispatch([3]),
+        R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{String}(), R.Touched(Set{Int}(), Set([2]), Set{String}())))
+    notes = R.Notes(TREE, changes)
     hot = Set{Int}()
     R.leading_to_changes!(hot, R.MethodTree(TREE.items[1]), notes)
     @test 1 in hot && 3 in hot && !(2 in hot)
-    lines = lines_of(R.explain, TREE, t, [item], changes, R.select(TREE, changes, [item]))
+    lines = lines_of(R.explain, TREE, [item], changes, R.select(TREE, changes, [item]))
     # What changed: the method, and the call of a function of another module, counted.
     @test occursin(r"^    methods   ▸ P\.h\(::Any\)\s+src/P\.jl:5  gone$", lines[2])
     @test occursin(r"^    calls     ▸ 1 call of functions of other modules\s+names a changed type$", lines[3])
@@ -164,7 +167,7 @@ end
 @testitem "an explanation marks what a change reaches" setup=[Package, Explained] begin
     t = R.Target(RegressionTestSelector)
     s = R.select(TRACE, CHANGED, items)
-    lines = lines_of(R.explain, TRACE, t, items, CHANGED, s)
+    lines = lines_of(R.explain, TRACE, items, CHANGED, s)
     @test lines[1] == "What changed since the recording"
     @test occursin(r"^    methods   ▸ P\.f\(::P\.T\)\s+src/P\.jl:3  gone$", lines[2])
     @test lines[3] == "1 of 2 test items run; the 1 skipped took 0.25 s in the recorded run"
@@ -184,7 +187,7 @@ end
     t = R.Target(RegressionTestSelector)
     names = R.Names(t)
     m = only(methods(R.outcome_text))
-    recorded(digest) = R.RecordedMethod(R.method_key(names, m), digest, "src/core/explain.jl", 1, String[])
+    recorded(digest) = R.RecordedMethod(R.method_key(names, m), digest, "src/core/explain.jl", 1)
     @test !isempty(R.method_digest(names, m))
     @test R.change_note(recorded("0"), [m], names) == "its code changed"
     @test R.change_note(recorded("0"), Method[], names) == "gone"
@@ -196,7 +199,7 @@ end
     t = R.Target(RegressionTestSelector)
     reason = "a definition that is not a method changed: src/P.jl: const C = 2"
     changes = R.unfollowed(reason)
-    lines = lines_of(R.explain, TRACE, t, items, changes, R.select(TRACE, changes, items))
+    lines = lines_of(R.explain, TRACE, items, changes, R.select(TRACE, changes, items))
     @test lines[1] == "What changed since the recording"
     @test occursin(Regex("^    reason    ▸ \\Q$reason\\E  not followed\$"), lines[2])
     @test lines[3] == "Every one of the 2 test items runs"
@@ -204,27 +207,30 @@ end
 end
 
 @testitem "an explanation says what changed in the code of a test item" setup=[Package, Explained] begin
-    r = TRACE.items[1]
     item(; setup=Symbol[], code=:(@test f(x) == 1)) = R.Item("a", "/p/test/runtests.jl", 2, setup, false, code)
-    none = Dict{Symbol,String}()
-    rows(i; snippets=none, c=CHANGED, trace=TRACE) = R.code_rows(trace, r, i, snippets, c)
+    # The rows of the first recorded test item, declared now as `i` with
+    # `snippets`, given what the handlers in `found` found.
+    function rows(i; snippets=Dict{Symbol,String}(), found=(), trace=TRACE)
+        ctx = R.Comparison(trace, T, [i], snippets, R.Definition[], NAMES, Any[])
+        c = R.Changes(R.ItemState() => R.change(R.ItemState(), ctx), found...)
+        return [(text=x.text, note=x.note) for x in R.code_rows(trace, 1, c)]
+    end
     @test rows(item()) == []
     @test rows(item(code=:(@test f(x) == 2))) == [(text="its body", note="changed")]
     @test rows(item(setup=[:S]); snippets=Dict(:S => "x = 1")) ==
           [(text="its setup", note="changed from [] to [S]")]
     # A snippet that it names in both changed.
-    with_snippet = R.Trace(TRACE.julia, TRACE.environment, TRACE.definitions, TRACE.bindings, TRACE.methods,
-        TRACE.loaded, TRACE.loaded_calls, TRACE.signatures, Dict(:S => "x = 1"),
-        [R.RecordedItem("a", r.file, r.line, false, r.outcome, r.methods, r.parents, r.through, r.signatures, [:S],
-            r.body)], TRACE.timing, TRACE.assume, TRACE.dependents, TRACE.extensions)
-    r = with_snippet.items[1]
+    r = TRACE.items[1]
+    with_snippet = R.Trace(; methods=TRACE.methods, signatures=TRACE.signatures, snippets=Dict(:S => "x = 1"),
+        items=[R.RecordedItem("a", r.file, r.line, false, r.outcome, r.methods, r.parents, r.through, r.signatures, [:S],
+            r.body)])
     @test rows(item(setup=[:S]); snippets=Dict(:S => "x = 2"), trace=with_snippet) ==
           [(text="the snippet S", note="changed")]
     @test rows(item(setup=[:S]); snippets=Dict(:S => "x = 1"), trace=with_snippet) == []
     # The names in its code that a change reaches.
-    r = TRACE.items[1]
-    names_f = R.Changes(nothing, R.TypeChanges(), CHANGED.methods, Set{Int}(), R.Touched(Set{Int}(), Set{Int}(),
-        Set(["P.f", "P.T", "P.g"])), ["x", "y"], R.AddedOrGone[], String[], false)
-    @test rows(item(); c=names_f) ==
+    names_f = (R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{String}(),
+            R.Touched(Set{Int}(), Set{Int}(), Set(["P.f", "P.T", "P.g"]))),
+        R.Exports() => R.ExportChanges(["x", "y"], false))
+    @test rows(item(); found=names_f) ==
           [(text="names P.T, P.f", note="which a changed type reaches"), (text="names x", note="whose export changed")]
 end

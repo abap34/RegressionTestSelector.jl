@@ -35,24 +35,41 @@ include("core/env.jl")
 include("core/items.jl")
 include("core/run.jl")
 
+# What a test item asks of the method tables and the names of modules
+# (`Query`), which the recording finds, and the special handler `Reflection` follows.
+include("core/special/queries.jl")
+
 # What a test item depends on: the package under test, the dispatch cache,
 # generated functions, and the edges of the compiled code.
 include("core/package.jl")
 include("core/texts.jl")
 include("core/cache.jl")
 include("core/generated.jl")
-include("core/queries.jl")
-include("core/names.jl")
 include("core/flows.jl")
 include("core/edges.jl")
 
-# Recordings, what changed since one, and why a selection runs what it runs.
+# Recordings, and the handlers of what a test item depends on: those of the
+# core, and those of what its run does not show.
 include("core/sources.jl")
 include("core/dependencies.jl")
 include("core/reach.jl")
 include("core/trace.jl")
-include("core/definitions.jl")
 include("core/load.jl")
+include("core/handler.jl")
+include("core/item_state.jl")
+include("core/dispatch.jl")
+include("core/special/environment.jl")
+include("core/special/bindings.jl")
+include("core/special/definitions.jl")
+include("core/special/load.jl")
+include("core/special/piracy.jl")
+include("core/special/macros.jl")
+include("core/special/exports.jl")
+include("core/special/reflection.jl")
+include("core/special/names.jl")
+include("core/handlers.jl")
+
+# Recording, and why a selection runs what it runs.
 include("core/record.jl")
 include("core/select.jl")
 include("core/explain.jl")

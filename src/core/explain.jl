@@ -125,7 +125,7 @@ function Layout(trace::Trace)
 end
 
 # `text` with the paths under the root written relative to it.
-shown(layout::Layout, text::AbstractString) = isempty(layout.root) ? String(text) : replace(text, layout.root * "/" => "")
+relative_paths(layout::Layout, text::AbstractString) = isempty(layout.root) ? String(text) : replace(text, layout.root * "/" => "")
 
 location(file, line) = string(file, ':', line)
 
@@ -156,7 +156,7 @@ function print_row(io::IO, layout::Layout, label::AbstractString, text::Abstract
     print(io, text)
     isempty(location) && isempty(note) && return println(io)
     print(io, " "^max(2, layout.width - textwidth(text) + 2))
-    isempty(location) || printstyled(io, shown(layout, location); color=DIM)
+    isempty(location) || printstyled(io, relative_paths(layout, location); color=DIM)
     isempty(location) || isempty(note) || print(io, "  ")
     isempty(note) || printstyled(io, note; color=CHANGE_COLOR)
     println(io)
@@ -200,76 +200,42 @@ end
     Notes
 
 What the changes reach in a recording: notes on the recorded methods and
-call signatures, by id; and the recorded signatures that each added method
-may take over, by the method's name.
+call signatures, by index (`notes`).
 """
 struct Notes
     methods::Dict{Int,Vector{String}}
     signatures::Dict{Int,Vector{String}}
-    takes::Dict{String,Vector{Int}}
 end
 
-Notes() = Notes(Dict{Int,Vector{String}}(), Dict{Int,Vector{String}}(), Dict{String,Vector{Int}}())
+Notes() = Notes(Dict{Int,Vector{String}}(), Dict{Int,Vector{String}}())
 
 note!(notes::Dict{Int,Vector{String}}, id::Int, text::String) = (push!(get!(Vector{String}, notes, id), text); notes)
 
 note_of(notes::Dict{Int,Vector{String}}, id::Int) = join(get(notes, id, String[]), "; ")
 
-# Why the recorded method `r`, which the selection counts as changed, is
-# changed, given the methods of its name now (`methods_by_key`): it is gone,
-# or its code differs, or one of its digests is empty (`method_digest`: its
-# code has no text that two processes agree on), which counts as changed.
-function change_note(r::RecordedMethod, now::Vector{Method}, names::Names)
-    isempty(now) && return "gone"
-    (isempty(r.digest) || isempty(method_digest(names, only(now)))) && return "its code cannot be compared"
-    return "its code changed"
+"""
+    Notes(trace, changes)
+
+What `changes` (`changes_since`) reach in the recording `trace`: the notes
+of each handler (`notes`), in the order of `HANDLERS`.
+"""
+function Notes(trace::Trace, c::Changes)
+    out = Notes()
+    for (h, change) in zip(HANDLERS, c.found)
+        change === nothing && continue
+        methods, signatures = notes(h, change, trace)
+        foreach(((id, text),) -> note!(out.methods, id, text), methods)
+        foreach(((id, text),) -> note!(out.signatures, id, text), signatures)
+    end
+    return out
 end
 
-"""
-    Notes(trace, t, changes)
-
-What `changes` (`changes_since`) reach in the recording `trace` of the
-package `t`, which is loaded as it is now.
-"""
-function Notes(trace::Trace, t::Target, c::Changes)
-    notes = Notes()
-    names = Names(t)
-    current = methods_by_key(t, names)
-    for id in sort!(collect(c.methods.changed))
-        note!(notes.methods, id, change_note(trace.methods[id], get(current, trace.methods[id].key, Method[]), names))
-    end
-    foreach(id -> note!(notes.methods, id, "reads a changed type or names one"), sort!(collect(c.touched.methods)))
-    if !isempty(c.methods.added)
-        reader = TypeReader(names)
-        reached = sort!(collect(c.reached))
-        for (key, m) in c.methods.added
-            taken = notes.takes[key] = Int[id for id in reached if may_reach(reader, m, key, trace.signatures[id])]
-            note = "an added method may take it over: " * call_text(key)
-            for id in taken
-                note!(notes.signatures, id, note)
-            end
-        end
-    end
-    foreach(id -> note!(notes.signatures, id, "names a changed type"), sort!(collect(c.touched.signatures)))
-    return notes
-end
-
-# What changed in the code of the test item `item` since its recording `r`,
-# and the names in it that a change reaches, as rows.  `snippets` are the
-# codes of the snippets now (`snippet_texts`).
-function code_rows(trace::Trace, r::RecordedItem, item::Item, snippets::Dict{Symbol,String}, c::Changes)
-    rows = @NamedTuple{text::String, note::String}[]
-    r.setup == item.setup ||
-        push!(rows, (text="its setup", note=string("changed from [", join(r.setup, ", "), "] to [", join(item.setup, ", "), "]")))
-    for s in item.setup
-        s in r.setup && get(trace.snippets, s, "") != get(snippets, s, "") && push!(rows, (text="the snippet $s", note="changed"))
-    end
-    body = located_text(item.code)
-    r.body == body || push!(rows, (text="its body", note="changed"))
-    for (names, changed, what) in ((r.refs, c.touched.names, "which a changed type reaches"),
-                                   (r.implicit, c.exported, "whose export changed"))
-        found = String[n for n in names if n in changed]
-        isempty(found) || push!(rows, (text=string("names ", join(found, ", ")), note=what))
+# What changed in the code of the `k`th recorded test item, and the names in
+# it that a change reaches, as rows (`item_rows`).
+function code_rows(trace::Trace, k::Int, c::Changes)
+    rows = ShownRow[]
+    for (h, change) in zip(HANDLERS, c.found)
+        change === nothing || append!(rows, item_rows(h, change, trace, k))
     end
     return rows
 end
@@ -342,7 +308,7 @@ function print_tree_row(io::IO, layout::Layout, trace::Trace, tree::MethodTree, 
     printstyled(io, branch; color=leads ? CHANGE_COLOR : DIM)
     printstyled(io, text; color=isempty(note) ? :normal : CHANGE_COLOR, bold=leads)
     print(io, " "^max(2, layout.width - textwidth(stem) - textwidth(branch) - textwidth(text) + 2))
-    printstyled(io, shown(layout, location(trace.methods[id].file, trace.methods[id].line)); color=DIM)
+    printstyled(io, relative_paths(layout, location(trace.methods[id].file, trace.methods[id].line)); color=DIM)
     n = tree.through[id]
     n == 0 || printstyled(io, "  ", past_other_modules(n); color=DIM)
     isempty(note) || printstyled(io, "  ", note; color=CHANGE_COLOR)
@@ -392,7 +358,7 @@ end
 function print_item_name(io::IO, layout::Layout, name::AbstractString, file::AbstractString, line::Int)
     printstyled(io, name; bold=true)
     print(io, "  ")
-    printstyled(io, shown(layout, location(file, line)); color=DIM)
+    printstyled(io, relative_paths(layout, location(file, line)); color=DIM)
     return
 end
 
@@ -416,7 +382,8 @@ passed in the recorded run.
 function Base.show(io::IO, ::MIME"text/plain", trace::Trace)
     layout = Layout(trace)
     failed = count(r -> !passed(r.outcome), trace.items)
-    printstyled(io, "A recording of ", length(trace.items), " test items, by Julia ", trace.julia; bold=true)
+    printstyled(io, "A recording of ", length(trace.items), " test items, by Julia ",
+        (recorded(trace, Environment())::EnvironmentRecord).julia; bold=true)
     for (ok, n) in ((true, length(trace.items) - failed), (false, failed))
         n == 0 && continue
         print(io, "  ")
@@ -438,42 +405,31 @@ end
 
 # ---------------------------------------------------------------- the changes
 
-function print_changes(io::IO, layout::Layout, trace::Trace, c::Changes, notes::Notes)
+function print_changes(io::IO, layout::Layout, trace::Trace, c::Changes)
     rows = 0
-    for d in c.types.changed
-        print_row(io, layout, rows == 0 ? "types" : "", d; note="changed")
-        rows += 1
+    printed = Set{Int}()
+    for (h, change) in zip(HANDLERS, c.found), s in (change === nothing ? Shown[] : shown(h, change, trace))
+        rows += print_shown(io, layout, trace, s, printed)
     end
-    if !isempty(c.types)
-        print_row(io, layout, "", string("which reach ", join(sort!(collect(c.types.names)), ", ")))
-    end
-    changed = sort!(collect(c.methods.changed))
-    print_rows(io, layout, "methods", [(text=layout.methods[id],
-        location=location(trace.methods[id].file, trace.methods[id].line), note=first(notes.methods[id])) for id in changed])
-    rows += length(changed)
-    for (i, (key, m)) in enumerate(sort(c.methods.added; by=first))
-        print_row(io, layout, i == 1 ? "added" : "", call_text(key); location=location(m.file, m.line), note="added")
-        taken = notes.takes[key]
-        isempty(taken) && print_row(io, layout, "", "which takes over no recorded call")
-        for (j, id) in enumerate(taken)
-            print_row(io, layout, "", string(j == 1 ? "which may take over " : "                    ", layout.signatures[id]))
-        end
-        rows += 1
-    end
-    reading = [id for id in sort!(collect(c.touched.methods)) if !(id in c.methods.changed)]
-    print_rows(io, layout, "readers", [(text=layout.methods[id],
-        location=location(trace.methods[id].file, trace.methods[id].line), note="reads a changed type or names one")
-        for id in reading])
-    naming = sort!(collect(c.touched.signatures))
-    others = count(id -> !layout.own_calls[id], naming)
-    print_rows(io, layout, "calls", vcat([(text=layout.signatures[id], note="names a changed type") for id in naming
-                                          if layout.own_calls[id]],
-        others == 0 ? @NamedTuple{text::String, note::String}[] :
-        [(text=calls_of_other_modules(others), note="names a changed type")]))
-    print_rows(io, layout, "exports", [(text=name, note="its export changed") for name in c.exported])
-    rows += length(reading) + length(naming) + length(c.exported)
     rows == 0 && print_row(io, layout, "nothing", "that a test item can use")
     return
+end
+
+# Writes what a handler shows (`Shown`): its rows, the recorded methods that
+# are not `printed` under a heading before, and the recorded call
+# signatures, those of other modules counted; the number of rows with a note.
+function print_shown(io::IO, layout::Layout, trace::Trace, s::Shown, printed::Set{Int})
+    print_rows(io, layout, s.heading, s.rows)
+    methods = [(id, note) for (id, note) in s.methods if !(id in printed)]
+    union!(printed, first.(methods))
+    print_rows(io, layout, s.heading, [(text=layout.methods[id],
+        location=location(trace.methods[id].file, trace.methods[id].line), note=note) for (id, note) in methods])
+    own = [(id, note) for (id, note) in s.signatures if layout.own_calls[id]]
+    others = length(s.signatures) - length(own)
+    print_rows(io, layout, s.heading, vcat([(text=layout.signatures[id], note=note) for (id, note) in own],
+        others == 0 ? @NamedTuple{text::String, note::String}[] :
+        [(text=calls_of_other_modules(others), note=last(first(p for p in s.signatures if !layout.own_calls[first(p)])))]))
+    return count(r -> !isempty(r.note), s.rows) + length(methods) + length(s.signatures)
 end
 
 # The change that the selection does not follow, for `reason`, and every test item, which runs.
@@ -485,37 +441,37 @@ function print_unfollowed(io::IO, layout::Layout, reason::String, items::Vector{
 end
 
 """
-    explain(io, trace, t, items, changes, selection)
+    explain(io, trace, items, changes, selection)
 
-Write for a person what changed in the package `t` since the recording
+Write for a person what changed in the package since the recording
 `trace` (`changes`, from `changes_since`), and for each of `items` whether
 `selection` runs it and why, with what it used in the recorded run: the
 methods of the package that it reached and its calls that involve the
 package, marked where a change reaches them.  For a change that the
 selection does not follow, why every test item runs.
 """
-function explain(io::IO, trace::Trace, t::Target, items::Vector{Item}, changes::Changes, s::Selection)
+function explain(io::IO, trace::Trace, items::Vector{Item}, changes::Changes, s::Selection)
     layout = Layout(trace)
     isempty(trace.assume) ||
         print_row(io, layout, "assumed", string(assumptions_text(trace.assume), " (", ENV_ASSUME, " of the recording)"))
     heading(io, "What changed since the recording")
     changes.reason === nothing || return print_unfollowed(io, layout, changes.reason, items)
-    notes = Notes(trace, t, changes)
-    print_changes(io, layout, trace, changes, notes)
-    recorded = Dict(r.name => r for r in trace.items)
+    notes = Notes(trace, changes)
+    print_changes(io, layout, trace, changes)
+    recorded = Dict(r.name => k for (k, r) in enumerate(trace.items))
     running = count(item -> s.decisions[item.name].run, items)
-    saved = sum((recorded[item.name].outcome.seconds for item in items if !s.decisions[item.name].run); init=0.0)
+    saved = sum((trace.items[recorded[item.name]].outcome.seconds for item in items if !s.decisions[item.name].run); init=0.0)
     skipped = length(items) - running
     heading(io, string(running, " of ", length(items), " test items run",
         skipped == 0 ? "" : string("; the ", skipped, " skipped took ", round(saved; sigdigits=2), " s in the recorded run")))
-    snippets = snippet_texts(items)
     for item in items
         d = s.decisions[item.name]
         print_item_heading(io, layout, item.name, item.file, item.line, d.run)
-        print_row(io, layout, d.run ? "why" : "why not", d.run ? shown(layout, d.why) : "nothing that it used changed")
-        r = get(recorded, item.name, nothing)
-        r === nothing && continue
-        print_rows(io, layout, "code", code_rows(trace, r, item, snippets, changes))
+        print_row(io, layout, d.run ? "why" : "why not", d.run ? relative_paths(layout, d.why) : "nothing that it used changed")
+        k = get(recorded, item.name, nothing)
+        k === nothing && continue
+        r = trace.items[k]
+        print_rows(io, layout, "code", code_rows(trace, k, changes))
         print_outcome_row(io, "recorded", r.outcome)
         print_uses(io, layout, trace, r, notes)
     end

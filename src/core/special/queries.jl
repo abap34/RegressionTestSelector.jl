@@ -4,13 +4,13 @@
 # ambiguities over a module, or a call that is expected to throw a
 # `MethodError`.  Their answers change when a method is added or removed, or
 # when a name is exported or no longer, also where no recorded call can reach
-# the change.  A test item that asks one runs then (`why_runs`).
+# the change.  A test item that asks one runs then (`Reflection`).
 
 """
     QueryClass
 
 What a question asks about, which says what changes its answer
-(`why_runs`): every method (`WHOLE_TABLE`: any method added or gone);
+(`asked_why`): every method (`WHOLE_TABLE`: any method added or gone);
 the methods of a function for some types (`SOME_METHODS`: a method added
 or gone that names a type or function that the test item names or calls
 with); the names of a module (`MODULE_NAMES`: an export that changed);
@@ -20,26 +20,41 @@ item names, calls with or reaches).
 """
 @enum QueryClass WHOLE_TABLE SOME_METHODS MODULE_NAMES PRINTED_NAMES
 
-# How a recorded question begins, by its class, and what follows (what asked it).
+"""
+    Query
+
+A question that a test item asks (`QueryClass`), and what asks it: a global
+that its code means (`asker`, `hasmethod`: `named_query`), or a method of
+another package that its run reached (`asker`, `Base.which`), with what that
+method calls (`calls`, `jl_gf_invoke_lookup`: `table_query`), which is
+empty for a global.
+"""
+struct Query
+    class::QueryClass
+    asker::String
+    calls::String
+end
+
+Query(class::QueryClass, asker::String) = Query(class, asker, "")
+
+# Whether the run of the test item reached the question (`table_query`), not its code.
+reached_query(q::Query) = !isempty(q.calls)
+
+# The question as one of the class `class`.
+with_class(q::Query, class::QueryClass) = Query(class, q.asker, q.calls)
+
+# The order in which a recording keeps the questions.
+query_order(q::Query) = (Int(q.class), q.asker, q.calls)
+
+# The question for a person: `methods: hasmethod`, `methods: Base.which calls jl_gf_invoke_lookup`.
 const QUERY_CLASS_TEXT = Dict(WHOLE_TABLE => "all methods", SOME_METHODS => "methods", MODULE_NAMES => "names",
     PRINTED_NAMES => "printed names")
-const QUERY_CLASS_SEPARATOR = ": "
+query_text(q::Query) = string(QUERY_CLASS_TEXT[q.class], ": ", q.asker, reached_query(q) ? string(" calls ", q.calls) : "")
 
-query_text(class::QueryClass, what::AbstractString) = string(QUERY_CLASS_TEXT[class], QUERY_CLASS_SEPARATOR, what)
-
-# What separates, in a question that the closure of a test item reached
-# (`table_query`), the method that asks it from what it calls; a question
-# that its code means (`named_query`) is the name alone.
-const QUERY_CALLS_MARK = " calls "
-reached_query(q::AbstractString) = occursin(QUERY_CALLS_MARK, q)
-
-# The question `q` as one of the class `class`.
-with_class(q::AbstractString, class::QueryClass) = query_text(class, last(split(q, QUERY_CLASS_SEPARATOR; limit=2)))
-
-function query_class(q::AbstractString)
-    prefix = first(split(q, QUERY_CLASS_SEPARATOR; limit=2))
-    return something(findfirst(==(prefix), QUERY_CLASS_TEXT), SOME_METHODS)
-end
+# A list of questions as the strings of a record (`list`), three by question, and back.
+query_strings(qs::Vector{Query}) = String[s for q in qs for s in (string(Int(q.class)), q.asker, q.calls)]
+read_queries(v::Vector{String}) =
+    Query[Query(QueryClass(parse(Int, v[i])), v[i + 1], v[i + 2]) for i in 1:3:length(v)]
 
 # The functions of the runtime that answer such questions, which Julia code
 # calls with `ccall`, and the builtins that do, by class.
@@ -69,17 +84,16 @@ const TABLE_QUERY_GLOBALS = Dict{Tuple{Base.PkgId,Symbol},QueryClass}(
     (INTERACTIVE_UTILS, :subtypes) => MODULE_NAMES)
 
 # What `@isdefined x` asks, which lowering writes as a form of its own.
-const ISDEFINED_QUERY = query_text(MODULE_NAMES, "@isdefined")
+const ISDEFINED_QUERY = Query(MODULE_NAMES, "@isdefined")
 
 """
-    named_query(owner) -> Union{Nothing,String}
+    named_query(owner) -> Union{Nothing,Query}
 
-The question that code asks by the global `owner` (`TABLE_QUERY_GLOBALS`),
-as recorded (`query_text`), or nothing.
+The question that code asks by the global `owner` (`TABLE_QUERY_GLOBALS`), or nothing.
 """
 function named_query(owner::GlobalRef)
     class = get(TABLE_QUERY_GLOBALS, (Base.PkgId(Base.moduleroot(owner.mod)), owner.name), nothing)
-    return class === nothing ? nothing : query_text(class, String(owner.name))
+    return class === nothing ? nothing : Query(class, String(owner.name))
 end
 
 # The symbol of the function that a `:foreigncall` calls, or nothing: lowered
@@ -109,29 +123,3 @@ function asked(@nospecialize(x))
     end
     return nothing
 end
-
-"""
-    table_query(t, m) -> Union{Nothing,String}
-
-What `m`, a method that is not of the package, asks of the method tables or
-the names of modules in its own code (`TABLE_QUERY_CALLS`,
-`TABLE_QUERY_BUILTINS`, `METHOD_TABLE`), as recorded (`query_text`), or
-nothing.  A method whose code cannot be
-read asks nothing that is seen here.
-"""
-function table_query(t::Target, m::Method)
-    get!(t.table_queries, m) do
-        isdefined(m, :source) || return nothing
-        code = try
-            Base.uncompressed_ir(m).code
-        catch
-            return nothing
-        end
-        for st in code
-            found = asked(st)
-            found === nothing || return query_text(found.second, string(m.module, '.', m.name, QUERY_CALLS_MARK, found.first))
-        end
-        return nothing
-    end
-end
-

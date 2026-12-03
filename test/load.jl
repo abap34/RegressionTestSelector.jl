@@ -96,7 +96,7 @@ end
         @test record_assuming_workloads!(pkg).ok
         loaded = recording(pkg)
         @test loaded.assume == (R.ASSUME_WORKLOADS,)
-        @test !any(id -> occursin("double", loaded.methods[id].key), loaded.loaded)
+        @test !any(id -> occursin("double", loaded.methods[id].key), R.recorded(loaded, R.LoadTime()).methods)
         plan = planned(pkg, WORK_SOURCE => ("double(x) = 2x" => "double(x) = x + x"))
         @test plan.scope == "some"
         @test chosen(plan) == ["double"]
@@ -152,7 +152,7 @@ end
         pkg = case_package(dir, "f(x) = x + 1", "@test Main.ExtraPkg.T2 == 2"; imports=", ExtraPkg")
         extra = auxiliary_package(dir, "const T2 = CasePkg.f(1)")
         @test record!(pkg; extra=[extra]).ok
-        @test recording(pkg).dependents == ["ExtraPkg"]
+        @test R.recorded(recording(pkg), R.LoadTime()).dependents == ["ExtraPkg"]
         edit = CASE_SOURCE => ("x + 1" => "x + 2")
         plan = planned(pkg, edit; extra=[extra])
         @test plan.scope == "all"

@@ -1,22 +1,35 @@
-# ------------------------------------------------------------------- bindings
+"""
+    Definitions
+
+The definitions of the package that are not methods: types and constants.
+A changed type or constant reaches the methods that read it, the call
+signatures that name it, and the code of the test items that means it
+(`Touched`); one whose effect cannot be followed so runs every test item.
+"""
+struct Definitions <: Handler end
 
 """
-    changed_binding(trace, t) -> Union{Nothing,String}
+    DefinitionsRecord
 
-The first recorded binding that means another global now (`binding_owner`),
-described, or nothing.
+The definitions of the package that are not methods, read from its source
+files (`Definition`), what the code of each recorded method reads besides
+functions (`value_refs`), and what the code of each recorded test item
+means of the package (`CodeNames`), by index.
 """
-function changed_binding(trace::Trace, t::Target)
-    modules = Dict(string(m) => m for m in own_modules(t))
-    for b in trace.bindings
-        mod = get(modules, b.mod, nothing)
-        now = mod === nothing ? UNDEFINED_BINDING : binding_owner(GlobalRef(mod, b.name))
-        now == b.owner || return "$(b.mod).$(b.name) meant $(b.owner) and means $now now"
-    end
-    return nothing
+struct DefinitionsRecord
+    definitions::Vector{Definition}
+    method_refs::Vector{Vector{String}}
+    item_refs::Vector{Vector{String}}
 end
 
-# --------------------------------------------------------------------- names
+record(::Definitions, run) =
+    DefinitionsRecord(run.definitions, [value_refs(run.target, m) for m in run.methods], [n.refs for n in run.meanings])
+
+# The definitions that are not methods of the recording `trace`.
+recorded_definitions(trace::Trace) = (recorded(trace, Definitions())::DefinitionsRecord).definitions
+
+other_text(d::Definition) = string(d.file, ": ", d.text)
+other_texts(definitions::Vector{Definition}) = [other_text(d) for d in definitions if d.kind == OTHER_KIND]
 
 # The name of `Module.name` without its module.
 last_part(name::AbstractString) = name[(something(findlast('.', name), 0) + 1):end]
@@ -126,7 +139,7 @@ What the type definitions `now` (with their names here) change from the
 recording.
 """
 function type_changes(trace::Trace, t::Target, now::Vector{Definition})
-    before = Dict(type_key(d) => d for d in trace.definitions if d.kind == TYPE_KIND)
+    before = Dict(type_key(d) => d for d in recorded_definitions(trace) if d.kind == TYPE_KIND)
     after = Dict(type_key(d) => d for d in now if d.kind == TYPE_KIND)
     changed = String[]
     types = Set{String}()        # the changed types
@@ -232,10 +245,10 @@ changed constant through the methods that read it (`refs`, also of a
 generator) and through its own code, as on a changed type (`touched`).
 """
 function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
-    before, after = other_texts(trace.definitions), other_texts(now)
+    before, after = other_texts(recorded_definitions(trace)), other_texts(now)
     before == after && return Set{String}()
     sort(before) == sort(after) && return "the definitions that are not methods moved"
-    changed = [[d for d in trace.definitions if d.kind == OTHER_KIND && !(other_text(d) in after)];
+    changed = [[d for d in recorded_definitions(trace) if d.kind == OTHER_KIND && !(other_text(d) in after)];
                [d for d in now if d.kind == OTHER_KIND && !(other_text(d) in before) && !includes_new_file(t, trace, d)]]
     names = Set{String}()
     for d in changed
@@ -249,8 +262,9 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     end
     reason = computed_constants!(names, t, now)
     reason === nothing || return reason
-    for m in trace.methods
-        is_macro(m) && any(in(names), m.refs) && return "a macro of the package reads a changed constant: $(m.key)"
+    refs = (recorded(trace, Definitions())::DefinitionsRecord).method_refs
+    for (id, m) in enumerate(trace.methods)
+        is_macro(trace, id) && any(in(names), refs[id]) && return "a macro of the package reads a changed constant: $(m.key)"
     end
     # A type definition names it by its last part (`NTuple{N,Int}`), in its syntax.
     wanted = Set{Symbol}(Symbol(last_part(n)) for n in names)
@@ -275,7 +289,7 @@ function includes_new_file(t::Target, trace::Trace, d::Definition)
     is_literal_include(ex) || return false
     file = normpath(joinpath(dirname(d.file), ex.args[2]))
     isfile(joinpath(t.dir, file)) || return false
-    return !any(r -> r.file == file, trace.definitions)
+    return !any(r -> r.file == file, recorded_definitions(trace))
 end
 
 # `X` of `const X = ...` or `const X::T = ...`, or nothing.
@@ -286,15 +300,110 @@ function defined_constant(@nospecialize(ex))
     return lhs isa Symbol ? lhs : nothing
 end
 
-# --------------------------------------------------------------- the exports
+"""
+    Touched
+
+What a change of the package's types touches in the recording: the methods
+that read a changed type or name one in their signature, the call
+signatures that name one, and the changed names, which the code of a test
+item may mean (`CodeNames`).
+"""
+struct Touched
+    methods::Set{Int}
+    signatures::Set{Int}
+    names::Set{String}
+end
+
+Touched() = Touched(Set{Int}(), Set{Int}(), Set{String}())
+
+function touched(trace::Trace, types::TypeChanges)
+    isempty(types.names) && return Touched()
+    refs = (recorded(trace, Definitions())::DefinitionsRecord).method_refs
+    methods = Set{Int}(id for (id, m) in enumerate(trace.methods)
+                       if means_any(refs[id], types.names) || means_any(m.signature_names, types.names))
+    signatures = Set{Int}(id for (id, s) in enumerate(trace.signatures) if means_any(s.names, types.names))
+    return Touched(methods, signatures, types.names)
+end
+
+# -------------------------------------------------------------------- the changes
 
 """
-    changed_exports(trace, now) -> Vector{String}
+    DefinitionChanges
 
-The names whose declarations as public differ from the recording's: a
-module exports a name that it did not, no longer exports it, or makes an
-exported name only `public`.  Each module counts on its own: a submodule that
-exports the name too does not hide that the parent no longer does.
+The changed types (`TypeChanges`), the changed constants, as `Module.name`
+names, and what they touch in the recording (`Touched`).
 """
-changed_exports(trace::Trace, now::Vector{Definition}) =
-    sort!(unique!([String(p.name) for p in symdiff(public_names(trace.definitions), public_names(now))]))
+struct DefinitionChanges
+    types::TypeChanges
+    constants::Set{String}
+    touched::Touched
+end
+
+function change(::Definitions, ctx::Comparison)
+    types = type_changes(ctx.trace, ctx.t, ctx.now)
+    types.reason === nothing || return RunAll(types.reason)
+    constants = constant_changes(ctx.trace, ctx.t, ctx.now)
+    constants isa String && return RunAll(constants)
+    # A changed constant reaches the test items as a changed type does.
+    touch = touched(ctx.trace, TypeChanges(types.changed, union(types.names, constants), nothing))
+    return DefinitionChanges(types, constants, touch)
+end
+
+function reason(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
+    r = trace.items[k]
+    i = findfirst(in(c.touched.methods), r.methods)
+    i === nothing || return string("uses a method that reads a changed type or constant: ",
+        call_text(trace.methods[r.methods[i]].key))
+    any(in(c.touched.signatures), r.signatures) && return "its calls involve a changed type"
+    refs = (recorded(trace, Definitions())::DefinitionsRecord).item_refs[k]
+    means_any(refs, c.touched.names) && return "its code names a name that a changed type or constant reaches"
+    return nothing
+end
+
+function shown(::Definitions, c::DefinitionChanges, ::Trace)
+    types = ShownRow[row(d, "changed") for d in c.types.changed]
+    isempty(c.types) || push!(types, row(string("which reach ", join(sort!(collect(c.types.names)), ", "))))
+    return [Shown("types", types),
+        Shown("readers", ShownRow[], [id => "reads a changed type or names one" for id in sort!(collect(c.touched.methods))],
+            Pair{Int,String}[]),
+        Shown("calls", ShownRow[], Pair{Int,String}[],
+            [id => "names a changed type" for id in sort!(collect(c.touched.signatures))])]
+end
+
+function item_rows(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
+    refs = (recorded(trace, Definitions())::DefinitionsRecord).item_refs[k]
+    found = String[n for n in refs if n in c.touched.names]
+    return isempty(found) ? ShownRow[] : [row(string("names ", join(found, ", ")), "which a changed type reaches")]
+end
+
+# ------------------------------------------------------------------- the rows
+
+const DEFINITIONS_TAG = "D"
+const DEFINITION_ROW = "definition"
+const METHOD_REFS_ROW = "method"
+const ITEM_REFS_ROW = "item"
+
+handler_tag(::Definitions) = DEFINITIONS_TAG
+
+function rows(::Definitions, d::DefinitionsRecord)
+    out = Vector{String}[[DEFINITION_ROW, string(Int(x.kind)), field(x.file), field(x.mod), field(String(x.name)),
+                          list_field(x.qualified), field(x.text)] for x in d.definitions]
+    append!(out, [[METHOD_REFS_ROW, string(id), list_field(refs)] for (id, refs) in enumerate(d.method_refs) if !isempty(refs)])
+    append!(out, [[ITEM_REFS_ROW, string(k), list_field(refs)] for (k, refs) in enumerate(d.item_refs) if !isempty(refs)])
+    return out
+end
+
+function from_rows(::Definitions, rows::Vector{Vector{String}}, trace)
+    d = DefinitionsRecord(Definition[], [String[] for _ in trace.methods], [String[] for _ in trace.items])
+    for f in rows
+        if f[1] == DEFINITION_ROW
+            push!(d.definitions, Definition(DefinitionKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4]),
+                Symbol(unfield(f[5])), unfield(f[7]), read_list_field(f[6])))
+        elseif f[1] == METHOD_REFS_ROW
+            d.method_refs[parse(Int, f[2])] = read_list_field(f[3])
+        elseif f[1] == ITEM_REFS_ROW
+            d.item_refs[parse(Int, f[2])] = read_list_field(f[3])
+        end
+    end
+    return d
+end

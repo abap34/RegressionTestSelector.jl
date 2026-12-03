@@ -56,7 +56,7 @@ text: a local variable is none of them, and a string is no name.
   export changes (`f` of `!f(x)` under `using P`).
 - `queries`: what it asks of the method tables or the names of modules by
   the globals that it means (`named_query`: `hasmethod` of `Base`, also by
-  another name) and by `@isdefined`, as recorded (`query_text`).
+  another name) and by `@isdefined` (`Query`).
 
 When the code could not be read, `refs` is `[UNKNOWN_REFS]` and `queries`
 asks every class of question: every change counts (`unknown_code`).
@@ -64,11 +64,11 @@ asks every class of question: every change counts (`unknown_code`).
 struct CodeNames
     refs::Vector{String}
     implicit::Vector{String}
-    queries::Vector{String}
+    queries::Vector{Query}
 end
 
 const UNKNOWN_NAMES = CodeNames([UNKNOWN_REFS], String[],
-    sort!([query_text(class, UNKNOWN_REFS) for class in instances(QueryClass)]))
+    Query[Query(class, UNKNOWN_REFS) for class in instances(QueryClass)])
 
 # What `CodeNames` is collected in, for the package `t` in the world `world`.
 struct Meanings
@@ -76,10 +76,10 @@ struct Meanings
     world::UInt
     refs::Set{String}
     implicit::Set{String}
-    queries::Set{String}
+    queries::Set{Query}
 end
 
-Meanings(t::Target) = Meanings(t, Base.get_world_counter(), Set{String}(), Set{String}(), Set{String}())
+Meanings(t::Target) = Meanings(t, Base.get_world_counter(), Set{String}(), Set{String}(), Set{Query}())
 
 """
     code_names(t, m, item) -> CodeNames
@@ -99,7 +99,7 @@ function code_names(t::Target, m::Module, item::Item)
         ex isa Union{Expr,Symbol} || continue
         names!(found, m, ex) || return UNKNOWN_NAMES
     end
-    return CodeNames(sort!(collect(found.refs)), sort!(collect(found.implicit)), sort!(collect(found.queries)))
+    return CodeNames(sort!(collect(found.refs)), sort!(collect(found.implicit)), sort!(collect(found.queries); by=query_order))
 end
 
 # Adds what `ex` means in `m`; false when it cannot be read.
@@ -194,3 +194,9 @@ function module_of(bindings, st::Base.Syntax)
 end
 
 constant_of(mod::Module, name::Symbol) = isdefinedglobal(mod, name) && isconst(mod, name) ? getglobal(mod, name) : nothing
+
+# Whether code whose `refs` (`CodeNames`) are these could not be read.
+unknown_code(refs::Vector{String}) = UNKNOWN_REFS in refs
+
+# Whether recorded names (`Module.name`, or `UNKNOWN_REFS`) have one of `changed`.
+means_any(names::Vector{String}, changed) = !isempty(changed) && (UNKNOWN_REFS in names || any(in(changed), names))

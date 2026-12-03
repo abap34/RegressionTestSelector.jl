@@ -16,50 +16,65 @@ end
         R.Definition(R.OTHER_KIND, "src/a b.jl", "", R.NO_NAME, "const C = \"tab\\there\"", String[]),
         R.Definition(R.EXPORT_KIND, "src/a.jl", "A", R.NO_NAME, "export T", String[])]
     bindings = [R.Binding("Pkg", :sqrt, "Base"), R.Binding("Pkg.A", :x, R.UNDEFINED_BINDING)]
-    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, ["Pkg.C", "Pkg.T"], "Pkg.Inner",
-            ["Pkg.T", "Pkg.f"], "f"),
-        R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10, [R.UNKNOWN_REFS]),
-        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, String[], "Pkg",
-            String[], "@m", true)]
+    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, "Pkg.Inner", ["Pkg.T", "Pkg.f"]),
+        R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10),
+        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, "Pkg", String[], true)]
     signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}", ["Pkg.T", "Pkg.f"]),
         R.RecordedSignature(R.CONSTRUCTOR, "Type{Pkg.T}", "Tuple{Type{Pkg.T}, Int64}")]
     items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
-            [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true", ["names: Pkg"], ["Pkg.T", "Pkg.f"], ["f", "a b"]),
+            [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true"),
         R.RecordedItem("noskip", "test/b.jl", 1, true, R.Outcome(0, 0, 1, 0, 1.5), Int[], Int[], Int[], Int[], Symbol[], "")]
-    environment = [
+    environment = R.EnvironmentRecord("1.15.0-DEV abc", [
         R.Dependency(Base.PkgId(Base.UUID("9a3f8284-a2c9-5f02-9a11-845980a1fd5c"), "Random"), "1.11.0", R.STDLIB_CODE,
             R.LOADED_BY_TESTS),
         R.Dependency(Base.PkgId(nothing, "Main"), R.NO_VERSION, R.NO_CODE, R.LOADED_BY_TESTS),
         R.Dependency(Base.PkgId(Base.UUID("00000000-0000-0000-0000-000000000001"), "Local\tPkg"), "0.1.0",
-            R.FILES_CODE * "ab12", R.LOADED_BY_ITEMS)]
-    t = R.Trace("1.15.0-DEV abc", environment, definitions, bindings, methods, [2], [1],
-        signatures, Dict(:Setup => "const X = 1", :More => "y = 2"), items, ["preparing" => 0.5, "finishing" => 0.125], (R.ASSUME_WORKLOADS,),
-        ["Extra Pkg", "Other"], ["PkgExt" => "abc", "Other Ext" => "def"])
+            R.FILES_CODE * "ab12", R.LOADED_BY_ITEMS)])
+    kept = (R.Environment() => environment, R.Bindings() => bindings,
+        R.Definitions() => R.DefinitionsRecord(definitions, [["Pkg.C", "Pkg.T"], [R.UNKNOWN_REFS], String[]],
+            [["Pkg.T", "Pkg.f"], String[]]),
+        R.LoadTime() => R.LoadRecord([2], [1], ["Extra Pkg", "Other"]),
+        R.Macros() => ["f", "g", "@m"],
+        R.Exports() => R.ExportsRecord([["f", "a b"], String[]], BitVector([true, false])),
+        R.Reflection() => [[R.Query(R.MODULE_NAMES, "names"), R.Query(R.SOME_METHODS, "Base.which", "jl_gf_invoke_lookup")],
+            R.Query[]])
+    t = R.Trace(; assume=(R.ASSUME_WORKLOADS,), methods, signatures, snippets=Dict(:Setup => "const X = 1", :More => "y = 2"),
+        items, extensions=["PkgExt" => "abc", "Other Ext" => "def"], timing=["preparing" => 0.5, "finishing" => 0.125],
+        records=kept)
     mktempdir() do dir
         path = R.write_trace(joinpath(dir, "trace.tsv"), t)
         @test !isfile(path * ".partial")
         back = R.read_trace(path)
-        @test back.julia == t.julia
-        @test back.environment == t.environment
-        @test [(d.kind, d.file, d.mod, d.name, d.text, d.qualified) for d in back.definitions] ==
-              [(d.kind, d.file, d.mod, d.name, d.text, d.qualified) for d in definitions]
-        @test [(b.mod, b.name, b.owner) for b in back.bindings] == [(b.mod, b.name, b.owner) for b in bindings]
-        @test [(m.key, m.digest, m.file, m.line, m.refs, m.mod, m.signature_names, m.name, m.own_callee) for m in back.methods] ==
-              [(m.key, m.digest, m.file, m.line, m.refs, m.mod, m.signature_names, m.name, m.own_callee) for m in methods]
-        @test back.loaded == [2]
-        @test back.loaded_calls == [1]
         @test back.assume == (R.ASSUME_WORKLOADS,)
-        @test back.dependents == ["Extra Pkg", "Other"]
-        @test back.extensions == ["PkgExt" => "abc", "Other Ext" => "def"]
+        @test [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee) for m in back.methods] ==
+              [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee) for m in methods]
         @test [(s.kind, s.callee, s.text, s.names) for s in back.signatures] ==
               [(s.kind, s.callee, s.text, s.names) for s in signatures]
         @test back.snippets == t.snippets
-        @test [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body,
-                i.queries, i.refs, i.implicit) for i in back.items] ==
-              [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body,
-                i.queries, i.refs, i.implicit) for i in items]
+        @test [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body)
+               for i in back.items] ==
+              [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body)
+               for i in items]
+        @test back.extensions == t.extensions
         @test back.timing == t.timing
+        # What each handler kept.
+        e = R.recorded(back, R.Environment())
+        @test e.julia == environment.julia && e.packages == environment.packages
+        @test [(b.mod, b.name, b.owner) for b in R.recorded(back, R.Bindings())] == [(b.mod, b.name, b.owner) for b in bindings]
+        d = R.recorded(back, R.Definitions())
+        @test [(x.kind, x.file, x.mod, x.name, x.text, x.qualified) for x in d.definitions] ==
+              [(x.kind, x.file, x.mod, x.name, x.text, x.qualified) for x in definitions]
+        @test d.method_refs == last(kept[3]).method_refs && d.item_refs == last(kept[3]).item_refs
+        l = R.recorded(back, R.LoadTime())
+        @test (l.methods, l.calls, l.dependents) == ([2], [1], ["Extra Pkg", "Other"])
+        @test R.recorded(back, R.Macros()) == ["f", "g", "@m"]
+        x = R.recorded(back, R.Exports())
+        @test x.implicit == [["f", "a b"], String[]] && x.known == BitVector([true, false])
+        @test R.recorded(back, R.Reflection()) == last(kept[7])
+        # The handlers that keep nothing.
+        @test R.recorded(back, R.Dispatch()) === nothing && R.recorded(back, R.ItemState()) === nothing
         @test R.trace_version(path) == R.TRACE_VERSION
+        @test R.trace_assumptions(path) == (R.ASSUME_WORKLOADS,)
     end
 end
 
@@ -72,7 +87,7 @@ end
         @test R.trace_version(joinpath(dir, "none.tsv")) === nothing
         write(joinpath(dir, "other.tsv"), "something else\n")
         @test R.trace_version(joinpath(dir, "other.tsv")) === nothing
-        write(joinpath(dir, "unknown.tsv"), "V\t$(R.TRACE_VERSION)\nQ\tx\n")
+        write(joinpath(dir, "unknown.tsv"), "V\t$(R.TRACE_VERSION)\n?\tx\n")
         @test_throws "unknown record" R.read_trace(joinpath(dir, "unknown.tsv"))
     end
 end

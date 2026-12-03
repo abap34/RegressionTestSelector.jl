@@ -75,7 +75,7 @@ end
     mktempdir() do dir
         pkg = two_items(dir, "g(x, y) = 0", "isempty(Test.detect_ambiguities(PiratePkg))")
         @test record!(pkg).ok
-        @test any(q -> occursin("jl_matching_methods", q), only(i for i in recording(pkg).items if i.name == "uses").queries)
+        @test any(q -> q.calls == "jl_matching_methods", queries_of(recording(pkg), "uses"))
         edit = PIRATE_SOURCE => ("g(x, y) = 0" => "g(x, y) = 0\ng(x::Int, y) = 1\ng(x, y::Int) = 2")
         plan = planned(pkg, edit)
         @test chosen(plan) == ["uses"]
@@ -93,7 +93,7 @@ end
         # Not yet: `names(m)` is dispatched from `exports_g`, so it is a root
         # of the test item itself, of Base, and the closure reaches the
         # question first from there (`through_other_code`).
-        @test_broken any(q -> startswith(q, "names: "), only(recording(pkg).items).queries)
+        @test_broken any(q -> q.class == R.MODULE_NAMES, only(R.recorded(recording(pkg), R.Reflection())))
         plan = planned(pkg, CASE_SOURCE => ("export g" => ""); extra=[extra])
         @test_broken chosen(plan) == ["regression"]
     end
@@ -236,8 +236,7 @@ end
         source = "struct S end\nexport S\nstruct Unrelated end\ndescribe() = string(S)"
         pkg = two_items(dir, source, "PiratePkg.describe() == \"S\"")
         @test record!(pkg).ok
-        uses = only(r for r in recording(pkg).items if r.name == "uses")
-        @test any(q -> R.query_class(q) == R.PRINTED_NAMES, uses.queries)
+        @test any(q -> q.class == R.PRINTED_NAMES, queries_of(recording(pkg), "uses"))
         @test chosen(planned(pkg, PIRATE_SOURCE => ("struct Unrelated end" => "struct Unrelated end\nexport Unrelated"))) == String[]
         plan = planned(pkg, PIRATE_SOURCE => ("export S\n" => ""))
         @test chosen(plan) == ["uses"]
