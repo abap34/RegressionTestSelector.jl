@@ -9,15 +9,14 @@
 RegressionTestSelector.jl is a Julia package that skips the tests which a change cannot affect, so that a test suite runs faster.
 
 > [!CAUTION]
-> RegressionTestSelector.jl implements an experimental approach to regression test selection. I am not yet convinced of its soundness and believe that some soundness holes remain. Please bear this in mind if you are considering adopting it.
+> RegressionTestSelector.jl is an implementation of an experimental approach to regression test selection. I am not yet convinced of its soundness and believe that some soundness holes and bugs remain. Please bear this in mind if you are considering adopting it.
 
 ## How to use
 
 ### Requirements
 
 - Julia 1.15 (for now, the nightly build).
-  - This is just for my own fun: supporting older versions of Julia should not be difficult, and PRs for them are welcome.
-- Tests written as test items of RegressionTestSelector (see [Writing tests](#writing-tests)).
+  - This is just for my own fun. I think supporting 1.14 should not be difficult, and PRs for it are welcome.
 
 ### CI
 
@@ -98,7 +97,7 @@ For now, it is difficult to skip many tests within a limited time, and making so
 
 ## How it works
 
-**Recording.** On the first run, the selector records dynamically which methods each test item calls. Then it records statically the methods that those depend on.
+**Recording.** On the first run, the selector runs each test item and records the methods and global variables that it depends on.
 
 <p align="center">
   <img src="assets/record.png" alt="The test items circle, square and describe call methods such as area(::Circle) and describe(::Square), and describe(::Square) depends on area(::Square)." width="620">
@@ -131,6 +130,8 @@ The selector does not follow these:
 - code that depends on the line of a method (`which(f, types).line`).
 
 The test items that depend on them have to be declared with `@noskip`, so that they always run.
+
+There may also be other kinds of reflection that the selector does not follow. A robust way to detect them is still an open problem.
 
 ### False positives
 
