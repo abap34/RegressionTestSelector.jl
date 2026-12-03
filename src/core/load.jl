@@ -84,7 +84,7 @@ function dependents(t::Target)
     for (id, mod) in Base.loaded_modules
         (id == root || id.uuid === nothing || own_module(t, mod)) && continue
         dir = Base.pkgdir(mod)
-        (dir === nothing || startswith(dir, Sys.STDLIB)) && continue
+        (dir === nothing || Base.is_stdlib(id)) && continue
         project = joinpath(dir, "Project.toml")
         isfile(project) || continue
         listed = get(Base.parsed_toml(project), "deps", Dict{String,Any}())::Dict{String,Any}

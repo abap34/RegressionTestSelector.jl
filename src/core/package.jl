@@ -71,7 +71,7 @@ function dependency_module(t::Target, mod::Module)
     get!(t.dependency_modules, mod) do
         root = Base.moduleroot(mod)
         dir = Base.pkgdir(root)
-        (dir === nothing || startswith(dir, Sys.STDLIB)) && return false
+        (dir === nothing || Base.is_stdlib(Base.PkgId(root))) && return false
         Base.PkgId(root).uuid in t.dependencies
     end
 end
