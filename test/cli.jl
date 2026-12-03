@@ -81,10 +81,10 @@ end
         # A file that is ignored now does not count, also when it was recorded.
         @test reason(o, Dict{String,String}(), R.IgnoredPaths(["*.txt"])) === nothing
         # A recording that assumed what the job does not assume is recorded again.
-        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nJ\tj\nA\tworkloads\n")
+        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nA\tworkloads\n")
         @test reason(o, files) == "the recording assumes workloads, which this job does not"
         @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
-        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nJ\tj\nA\t\n")
+        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nA\t\n")
         @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
         # A job that must record records whatever it finds.
         @test CLI.record_reason(o, files, none, R.GitHubVars(; event=R.SCHEDULE_EVENT)) == "a scheduled run records"
