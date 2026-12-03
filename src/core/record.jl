@@ -47,11 +47,12 @@ end
 function Recorder(t::Target, assume::Tuple{Vararg{Assumption}}=())
     # What loading the package and declaring the tests dispatched is no test
     # item's: it is among where the code that ran when the package loaded is
-    # found.  It is taken before the sources are read.
+    # found.  It is taken before the sources are read, whose macros run here
+    # when they are expanded (`ASSUME_MACROS`), not when the package loaded.
     own = own_methods(t)
     called = called_roots(t, own)
     compiled = compiled_roots(t)
-    sources = package_sources(t)
+    sources = package_sources(t, assume)
     definitions = with_type_names(t, sources.definitions)
     meanings = bindings(t, sources.names)
     names = Names(t)

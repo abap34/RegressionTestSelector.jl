@@ -119,11 +119,9 @@ end
         @testset "a docstring is not code" begin
             @test runs(SRC => ("area(s::Square)" => "\"The area.\"\narea(s::Square)")) == String[]
         end
-        @testset "a macro is a definition that runs when the package loads: everything runs" begin
-            for edit in (":(2 * " => ":(3 * ", "i -> i^2" => "i -> i^3")
-                plan = planned(pkg, SRC => edit)
-                @test plan.scope == "all" && startswith(plan.reason, "a definition that is not a method changed: $SRC: macro")
-            end
+        @testset "a macro: the test items that call it, which dispatch it" begin
+            @test runs(SRC => (":(2 * " => ":(3 * ")) == ["macro"]
+            @test runs(SRC => ("i -> i^2" => "i -> i^3")) == ["closure of a macro"]
         end
         @testset "a generated function" begin
             @test runs(SRC => ("+(0.0, " => "+(1.0, ")) == ["generated"]
@@ -142,11 +140,15 @@ end
             @test runs(SRC => ("abstract type" => "using Base: sqrt\n\nabstract type")) == String[]
             @test runs(SRC => ("area, perimeter, describe" => "area, describe")) == ["perimeter"]
         end
-        @testset "a constant runs everything" begin
+        @testset "a constant runs what reads it" begin
+            # `perimeter` reads `SIDES`, and the code of the test item `constant` names it.
             plan = planned(pkg, SRC => ("const SIDES = 4" => "const SIDES = 5"))
+            @test chosen_besides_noskip(plan) == ["constant", "perimeter"]
+            @test startswith(plan.items["perimeter"], "uses a method that reads a changed type or constant")
+            # A definition that is not a method and not a constant runs everything.
+            plan = planned(pkg, SRC => ("const SIDES = 4" => "const SIDES = 4\nprintln(SIDES)"))
             @test plan.scope == "all"
             @test startswith(plan.reason, "a definition that is not a method changed")
-            @test length(plan.items) == 12
         end
         @testset "the code of the test items" begin
             @test runs(RUNTESTS => ("perimeter(Square(1.0)) == 4.0" => "perimeter(Square(2.0)) == 8.0")) == ["perimeter"]

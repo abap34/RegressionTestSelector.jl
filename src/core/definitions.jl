@@ -3,15 +3,15 @@
 """
     changed_binding(trace, t) -> Union{Nothing,String}
 
-The first recorded binding that means another module now, described, or
-nothing.
+The first recorded binding that means another global now (`binding_owner`),
+described, or nothing.
 """
 function changed_binding(trace::Trace, t::Target)
     modules = Dict(string(m) => m for m in own_modules(t))
     for b in trace.bindings
         mod = get(modules, b.mod, nothing)
         now = mod === nothing ? UNDEFINED_BINDING : binding_owner(GlobalRef(mod, b.name))
-        now == b.owner || return "$(b.mod).$(b.name) meant $(b.owner)'s and means $now's now"
+        now == b.owner || return "$(b.mod).$(b.name) meant $(b.owner) and means $now now"
     end
     return nothing
 end
@@ -235,10 +235,11 @@ The constants whose definitions changed since the recording (`const X =
 ...`: another value, added or gone), as `Module.name` names, with the
 constants that top-level code computes from them (`computed_constants!`).
 A reason instead, when every test item runs: a changed definition that is
-not a method is not one of a constant; a type definition names one.
-Otherwise a test item depends on a changed constant through the methods
-that read it (`refs`, also of a generator) and through its own code, as on
-a changed type (`touched`).
+not a method is not one of a constant; a macro of the package reads one of
+the constants (what it wrote into code when the package loaded is not
+followed); a type definition names one.  Otherwise a test item depends on a
+changed constant through the methods that read it (`refs`, also of a
+generator) and through its own code, as on a changed type (`touched`).
 """
 function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     before, after = other_texts(trace.definitions), other_texts(now)
@@ -258,12 +259,19 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     end
     reason = computed_constants!(names, t, now)
     reason === nothing || return reason
+    for m in trace.methods
+        occursin(MACRO_KEY, m.key) && any(in(names), m.refs) && return "a macro of the package reads a changed constant: $(m.key)"
+    end
     for d in now, n in names
         d.kind == TYPE_KIND && names_word(d.text, last_part(n)) &&
             return "a type definition names a changed constant: $(d.file): $(d.name)"
     end
     return names
 end
+
+# How the name of a macro shows in the key of its method: the type of the
+# macro `@m` is `var"#@m"` (`(::M.var"#@m")(::LineNumberNode, ::Module, ...)`).
+const MACRO_KEY = "var\"#@"
 
 # `X` of `const X = ...` or `const X::T = ...`, or nothing.
 function defined_constant(@nospecialize(ex))

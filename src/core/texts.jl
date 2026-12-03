@@ -190,13 +190,33 @@ const AMBIGUOUS_BINDING = "ambiguous"
 """
     binding_owner(ref) -> String
 
-The module whose binding the global name `ref` means, as text.
+The global that the global name `ref` means, as text: its module and its
+name there, also through an import that renames it (`using Base: sum as
+total` means `Base.sum`).
 """
 function binding_owner(ref::GlobalRef)
     isdefinedglobal(ref.mod, ref.name) || return UNDEFINED_BINDING
-    owner = owner_module(ref.mod, ref.name)
+    owner = owner_ref(ref)
     return owner === nothing ? AMBIGUOUS_BINDING : string(owner)
 end
+
+# The global that `ref` means, followed through explicit imports, which may
+# rename it, to the module that has it; nothing when the name is ambiguous.
+function owner_ref(ref::GlobalRef)
+    world = Base.get_world_counter()
+    for _ in 1:MAX_IMPORTS
+        bpart = Base.lookup_binding_partition(world, convert(Core.Binding, ref))
+        Base.is_some_explicit_imported(Base.binding_kind(bpart)) || break
+        from = Base.partition_restriction(bpart)
+        from isa Core.Binding || break
+        ref = from.globalref
+    end
+    owner = owner_module(ref.mod, ref.name)
+    return owner === nothing ? nothing : GlobalRef(owner, ref.name)
+end
+
+# How many explicit imports of an import `owner_ref` follows.
+const MAX_IMPORTS = 16
 
 # `gensym` numbers the names it makes with a counter of the process, and so
 # does the hygiene of macros (`#5#x`).  In code that a generator returned,

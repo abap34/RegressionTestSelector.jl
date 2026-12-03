@@ -296,6 +296,55 @@ own_callee(key::AbstractString, names::Vector{String}) =
 const CALLEE_PREFIXES = ("Tuple{typeof(", "Tuple{Type{", "Tuple{")
 
 """
+    macro_reason(trace, methods, by_key, now) -> Union{Nothing,String}
+
+Why every test item runs when a macro of the package changed, was added or
+is gone (`methods`), or nothing: top-level code of the package that is not
+a method (`now`) calls it, and what it expands to may have changed.  When
+code of the package names it (`@m` in code that a macro returns), any
+macro of the package that such code calls counts.  Where top-level code
+that calls a macro only defines methods, it is followed by them
+(`ASSUME_MACROS`), and a test item that calls a macro dispatches it.
+"""
+function macro_reason(trace::Trace, methods::MethodChanges, by_key::Dict{String,Vector{Method}}, now::Vector{Definition})
+    keys = filter!(key -> occursin(MACRO_KEY, key), [[trace.methods[id].key for id in methods.changed]; first.(methods.added)])
+    isempty(keys) && return nothing
+    changed = Set{Symbol}(macro_name(key) for key in keys)
+    own = [m for ms in values(by_key) for m in ms]
+    named = any(m -> !(m.name in changed) && names_any(m, changed), own)
+    calls = named ? Set{Symbol}(m.name for m in own if startswith(String(m.name), '@')) : changed
+    for d in now
+        (d.kind == OTHER_KIND && any(in(calls), d.uses)) || continue
+        return string("a macro of the package changed (", call_text(first(keys)),
+                      ") and top-level code calls ", named ? "a macro of the package that may expand to it" : "it",
+                      ": ", other_text(d))
+    end
+    return nothing
+end
+
+# The name of the macro of a method whose key has `MACRO_KEY` (`@m`).
+macro_name(key::AbstractString) = Symbol(match(MACRO_NAME, key).captures[1])
+const MACRO_NAME = r"var\"#(@[^\"]+)\""
+
+# Whether the lowered code of `m` has one of `names`, also quoted.
+function names_any(m::Method, names::Set{Symbol})
+    code = try
+        Base.uncompressed_ir(m).code
+    catch
+        return true
+    end
+    return any(st -> has_symbol(st, names), code)
+end
+
+function has_symbol(@nospecialize(x), names::Set{Symbol})
+    x isa Symbol && return x in names
+    x isa QuoteNode && return has_symbol(x.value, names)
+    x isa GlobalRef && return x.name in names
+    x isa Expr && return any(a -> has_symbol(a, names), x.args)
+    return false
+end
+
+"""
     changes_since(trace, t) -> Changes
 
 What changed in the package as it is loaded now since the recording
@@ -303,7 +352,7 @@ What changed in the package as it is loaded now since the recording
 why (`unfollowed`).
 """
 function changes_since(trace::Trace, t::Target)
-    now = with_type_names(t, package_sources(t).definitions)
+    now = with_type_names(t, package_sources(t, trace.assume).definitions)
     reason = run_all_reason(trace, t)
     reason === nothing || return unfollowed(reason)
     types = type_changes(trace, t, now)
@@ -355,6 +404,8 @@ function changes_since(trace::Trace, t::Target)
             "), whose code that ran when they were precompiled may have used a method that changed or a method that was added (",
             ENV_ASSUME, "=", ASSUME_VALUES[ASSUME_DEPENDENTS], " assumes it did not)"))
     end
+    reason = macro_reason(trace, methods, by_key, now)
+    reason === nothing || return unfollowed(reason)
     reached = reached_signatures(trace, names, methods.added)
     for id in trace.loaded_calls
         id in reached || continue

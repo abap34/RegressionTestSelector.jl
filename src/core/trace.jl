@@ -1,4 +1,4 @@
-const TRACE_VERSION = "6"
+const TRACE_VERSION = "7"
 
 module Tag
 const VERSION = "V"

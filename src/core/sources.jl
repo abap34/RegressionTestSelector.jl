@@ -65,9 +65,11 @@ struct Sources
     definitions::Vector{Definition}
     names::Set{Symbol}
     shadowed::Set{Symbol}
+    # Whether the macros of every module are expanded (`ASSUME_MACROS`).
+    macros::Bool
 end
 
-Sources(shadowed::Set{Symbol}=Set{Symbol}()) = Sources(Definition[], Set{Symbol}(), shadowed)
+Sources(shadowed::Set{Symbol}=Set{Symbol}(); macros::Bool=false) = Sources(Definition[], Set{Symbol}(), shadowed, macros)
 
 # Macros that leave a method definition a method definition, as it is written:
 # for the inner constructors in the body of a type (`shape`), and for a
@@ -179,11 +181,12 @@ end
 is_bare_doc(@nospecialize(ex)) =
     is_macro_call(ex, (DOC_MACRO,)) && length(ex.args) == 4 && (ex.args[4] isa Symbol || Meta.isexpr(ex.args[4], :.))
 
-# `f(x) = ...`, `function f(x) ... end`, with `where` and a return type,
-# under macros that keep it a method definition: as it is written.
+# `f(x) = ...`, `function f(x) ... end`, `macro m(x) ... end`, with `where`
+# and a return type, under macros that keep it a method definition: as it is
+# written.
 function is_method_definition(@nospecialize(ex))
     is_macro_call(ex, TRANSPARENT_MACROS) && return is_method_definition(ex.args[end])
-    (Meta.isexpr(ex, :function) || Meta.isexpr(ex, :(=), 2)) || return false
+    (Meta.isexpr(ex, (:function, :macro)) || Meta.isexpr(ex, :(=), 2)) || return false
     sig = ex.args[1]
     while Meta.isexpr(sig, :where) || Meta.isexpr(sig, :(::), 2)
         sig = sig.args[1]
@@ -249,6 +252,51 @@ is_import_if(@nospecialize(ex)) = Meta.isexpr(ex, (:if, :elseif)) && all(is_impo
 
 is_import_branch(@nospecialize(ex)) =
     Meta.isexpr(ex, :block) ? all(a -> a isa LineNumberNode || is_import(a), ex.args) : is_import(ex)
+
+"""
+    pure_if_leaves(scope, ex) -> Union{Vector{Any},Nothing}
+
+The imports and method definitions of `ex`, an `if` (also `@static if`)
+whose conditions, in the module of `scope`, only call `CONDITION_FUNCTIONS`
+(`pure_condition`) and whose branches hold only imports, methods
+(`defines_only_methods`) and such `if` blocks; else nothing.
+"""
+function pure_if_leaves(scope::Scope, @nospecialize(ex))
+    scope.mod === nothing && return nothing
+    is_macro_call(ex, (STATIC_MACRO,)) && return pure_if_leaves(scope, ex.args[end])
+    Meta.isexpr(ex, (:if, :elseif)) || return nothing
+    leaves = Any[]
+    return pure_if_leaves!(leaves, scope, ex) ? leaves : nothing
+end
+
+function pure_if_leaves!(leaves::Vector{Any}, scope::Scope, @nospecialize(ex))
+    if Meta.isexpr(ex, (:if, :elseif))
+        pure_condition(scope, ex.args[1]) || return false
+        return all(branch -> pure_if_leaves!(leaves, scope, branch), ex.args[2:end])
+    elseif Meta.isexpr(ex, :block)
+        return all(a -> a isa LineNumberNode || pure_if_leaves!(leaves, scope, a), ex.args)
+    elseif Meta.isexpr(ex, (:using, :import))
+        push!(leaves, ex)
+        return true
+    end
+    def = without_doc(ex)
+    code = lowered(scope, def)
+    (code !== nothing && defines_only_methods(code, scope.mod::Module)) || return false
+    push!(leaves, def)
+    return true
+end
+
+# Whether the condition `c` of an `if` (in a block with its line, after
+# `elseif`) runs nothing but `CONDITION_FUNCTIONS`, as lowered in the module
+# of `scope`.
+function pure_condition(scope::Scope, @nospecialize(c))
+    Meta.isexpr(c, :block) && (c = Expr(:block, filter(a -> !(a isa LineNumberNode), c.args)...))
+    Meta.isexpr(c, :block, 1) && (c = c.args[1])
+    c isa Bool && return true
+    code = lowered(scope, c)
+    code === nothing && return false
+    return all(st -> statement_role(code, scope.mod::Module, st, false) != DOES_OTHER, code.code)
+end
 
 """
     import_conditions(ex) -> Vector{Any}
@@ -410,8 +458,22 @@ const MODULE_HEADERS = Dict(true => "module ", false => "baremodule ")
 module_header(regular::Bool, name::Symbol) = string(MODULE_HEADERS[regular], name)
 is_module_header(d::Definition) = d.kind == OTHER_KIND && any(h -> d.text == h * last(split(d.text)), values(MODULE_HEADERS))
 
-function collect_statement!(s::Sources, file::String, scope::Scope, @nospecialize(def))
-    if is_import(def)
+# `lowerable`: what is lowered in place of `def`, as a macro expanded it.
+function collect_statement!(s::Sources, file::String, scope::Scope, @nospecialize(def), @nospecialize(lowerable=def))
+    leaves = pure_if_leaves(scope, def)
+    if leaves !== nothing
+        # An `if` whose conditions run nothing but compare versions and ask
+        # the system or what is defined, of imports and methods: which ones
+        # it made is what the names mean in the code of the methods
+        # (`binding_owner`) and the methods that exist.
+        for leaf in leaves
+            if is_import(leaf)
+                push!(s.definitions, definition_of(file, scope, leaf))
+            else
+                quoted_symbols!(s.names, leaf)
+            end
+        end
+    elseif is_import(def)
         push!(s.definitions, definition_of(file, scope, def))
         # What an import makes a name mean shows where the name is used;
         # the conditions of its `if` blocks run.
@@ -423,8 +485,17 @@ function collect_statement!(s::Sources, file::String, scope::Scope, @nospecializ
     elseif type_definition(def) !== nothing || is_export(def)
         push!(s.definitions, definition_of(file, scope, def))
         symbols!(s.names, without_docs(def))
+    elseif (expanded = expanded_toplevel(scope, def, s.macros)) !== nothing
+        # A macro of `Base` that returns statements of their own
+        # (`@deprecate`: an `export` and a method): each is classified, as
+        # it is written without the scopes of the expansion, and lowered with them.
+        for part in expanded.args
+            written = unhygienic(part)
+            (written === nothing || written isa LineNumberNode) && continue
+            collect_statement!(s, file, scope, written, part)
+        end
     else
-        code = lowered(scope, def)
+        code = lowered(scope, lowerable, s.macros)
         if code === nothing ? is_method_definition(def) : defines_only_methods(code, scope.mod::Module)
             quoted_symbols!(s.names, def)
             return s
@@ -443,17 +514,17 @@ end
 # ----------------------------------------------------------------- lowered code
 
 """
-    lowered(scope, ex) -> Union{Core.CodeInfo,Nothing}
+    lowered(scope, ex, macros=false) -> Union{Core.CodeInfo,Nothing}
 
 The code of the top-level statement `ex` as lowering makes it in the module
 of `scope` (`Meta.lower`: macros expanded, names resolved), or nothing: when
 the module is not known, when `ex` calls a macro that may not be expanded
-(`expands_only_known_macros`), when lowering fails, and for a statement that
-lowering leaves to the top level.
+(`expands_only_known_macros`, unless `macros`: `ASSUME_MACROS`), when
+lowering fails, and for a statement that lowering leaves to the top level.
 """
-function lowered(scope::Scope, @nospecialize(ex))
+function lowered(scope::Scope, @nospecialize(ex), macros::Bool=false)
     mod = scope.mod
-    (mod === nothing || !expands_only_known_macros(mod, ex)) && return nothing
+    (mod === nothing || !(macros || expands_only_known_macros(mod, ex))) && return nothing
     code = try
         Meta.lower(mod, ex)
     catch
@@ -486,19 +557,58 @@ function expands_only_known_macros(mod::Module, @nospecialize(ex))
     return all(a -> expands_only_known_macros(mod, a), ex.args)
 end
 
+"""
+    expanded_toplevel(scope, ex, macros=false) -> Union{Expr,Nothing}
+
+The statements that `ex`, a call of a macro of `EXPANDED_MACRO_MODULES` (of
+any module when `macros`: `ASSUME_MACROS`) in the module of `scope`, expands
+to when it returns top-level code of its own (`Expr(:toplevel, ...)`) or an
+`export` or `public` statement, or nothing.
+"""
+function expanded_toplevel(scope::Scope, @nospecialize(ex), macros::Bool=false)
+    mod = scope.mod
+    (mod === nothing || !Meta.isexpr(ex, :macrocall) || !(macros || expands_only_known_macros(mod, ex))) && return nothing
+    expanded = try
+        macroexpand(mod, ex)
+    catch
+        return nothing
+    end
+    Meta.isexpr(expanded, :toplevel) && return expanded
+    return is_export(unhygienic(expanded)) ? Expr(:toplevel, expanded) : nothing
+end
+
+# `ex` without the scopes and escapes that the expansion of a macro leaves,
+# and a module that it holds by its name (`Base.@deprecate_binding` passes
+# the module of the call).
+function unhygienic(@nospecialize(ex))
+    ex isa Module && return Symbol(string(ex))
+    ex isa Expr || return ex
+    Meta.isexpr(ex, (Symbol("hygienic-scope"), :escape)) && return unhygienic(ex.args[1])
+    return Expr(ex.head, Any[unhygienic(a) for a in ex.args]...)
+end
+
 # What a statement of lowered top-level code does (`defines_only_methods`).
 @enum StatementRole DEFINES_METHOD BUILDS_METHOD DOES_OTHER
 
 # The functions that lowering calls to build the signature of a method: types,
-# type variables, the tuples of them, the type of a keyword sorter.
+# type variables, the tuples of them, the type of a keyword sorter, and the
+# type of the keyword arguments that `kw...` collects (`Base.pairs` of
+# `NamedTuple`, whose value is a type of Base).
 const SIGNATURE_FUNCTIONS = (Core.svec, Core.apply_type, Core.TypeVar, Core.UnionAll, Core.typeof, Core.TypeEqOf,
-    Core.kwftype, Core.ifelse)
+    Core.kwftype, Core.ifelse, Base.pairs)
 
 # The functions with which lowering defines the type of a closure, which it
 # names with a `#` (`made_up`): flisp in a thunk of its own, JuliaLowering in
 # one call.
 const CLOSURE_TYPE_FUNCTIONS = (Core._structtype, Core._setsuper!, Core._typebody!, Core.declare_const)
 const CLOSURE_TYPE_CALL = Base.JuliaLowering.eval_closure_type
+
+# The functions that the condition of an `if` that only defines methods may
+# call: comparisons, the version of Julia, the system and whether a name is
+# defined.  Which methods it defined is in their digests (`method_digest`).
+const CONDITION_FUNCTIONS = (Base.:>=, Base.:<=, Base.:>, Base.:<, Base.:(==), Base.:!=, Base.:!, Core.:(===),
+    Base.isequal, Base.isless, Core.isdefined, Core.isdefinedglobal, Base.Sys.iswindows, Base.Sys.isapple,
+    Base.Sys.islinux, Base.Sys.isunix, Base.Sys.isbsd)
 
 """
     defines_only_methods(code, mod) -> Bool
@@ -524,7 +634,7 @@ end
 function statement_role(code::Core.CodeInfo, mod::Module, @nospecialize(stmt), closure_type::Bool)
     if Meta.isexpr(stmt, :call)
         return call_role(code, mod, stmt, closure_type)
-    elseif Meta.isexpr(stmt, :latestworld)
+    elseif Meta.isexpr(stmt, :latestworld) || (!closure_type && stmt isa Union{Core.GotoIfNot,Core.GotoNode})
         return BUILDS_METHOD
     elseif Meta.isexpr(stmt, :(=), 2) && stmt.args[1] isa Core.SlotNumber
         return statement_role(code, mod, stmt.args[2], closure_type)
@@ -543,7 +653,7 @@ function call_role(code::Core.CodeInfo, mod::Module, ex::Expr, closure_type::Boo
     f = something(callee)
     if f === Core.define_method
         return closure_type || may_define_macro(code, ex) ? DOES_OTHER : DEFINES_METHOD
-    elseif any(g -> g === f, SIGNATURE_FUNCTIONS)
+    elseif any(g -> g === f, SIGNATURE_FUNCTIONS) || (!closure_type && any(g -> g === f, CONDITION_FUNCTIONS))
         return BUILDS_METHOD
     elseif f === getproperty
         return length(ex.args) == 3 && known_value(code, ex.args[2]) isa Module ? BUILDS_METHOD : DOES_OTHER
@@ -555,17 +665,17 @@ function call_role(code::Core.CodeInfo, mod::Module, ex::Expr, closure_type::Boo
     return DOES_OTHER
 end
 
-# Whether `Core.define_method(mod, f, ...)` may define a method of a macro: `f`
-# is named like one (`@m`), or its name is not known.  It is named by a
-# symbol, a global or a global of a module; a closure has none (`false`,
-# `nothing`).  Names are compared and not values: lowering numbers the names
-# it makes up again (`#f#9`), which the loaded package may not have.
+# Whether `Core.define_method(mod, f, ...)` defines a method whose name is
+# not known.  It is named by a symbol, a global or a global of a module; a
+# closure has none (`false`, `nothing`).  Names are compared and not values:
+# lowering numbers the names it makes up again (`#f#9`), which the loaded
+# package may not have.  A method of a macro (`@m`) is followed as any other,
+# and what the top-level code that calls it expands to by `macro_reason`.
 function may_define_macro(code::Core.CodeInfo, ex::Expr)
     length(ex.args) >= 3 || return true
     f = ex.args[3]
     (f === false || f === nothing) && return false
-    name = defined_name(code, f)
-    return name === nothing || startswith(String(name), '@')
+    return defined_name(code, f) === nothing
 end
 
 function defined_name(code::Core.CodeInfo, @nospecialize(x))
@@ -809,27 +919,29 @@ function included_modules(dir::AbstractString, paths::Vector{String})
 end
 
 """
-    package_sources(t) -> Sources
+    package_sources(t, assume=()) -> Sources
 
 The definitions that are not methods in the Julia files of the package under
-test (`source_files`), and the names their code uses.
+test (`source_files`), and the names their code uses, as a recording that
+assumes `assume` classifies them (`ASSUME_MACROS`).
 """
-package_sources(t::Target) = sources_of(t.dir, source_files(t))
+package_sources(t::Target, assume::Tuple{Vararg{Assumption}}=()) =
+    sources_of(t.dir, source_files(t); macros=ASSUME_MACROS in assume)
 
 """
-    sources_of(dir, files) -> Sources
+    sources_of(dir, files; macros=false) -> Sources
 
 The definitions that are not methods in `files` of the package at `dir`, in
 the order of the files and of each file, and the names their code uses.  A
 file that does not parse is one `other` definition that says so.
 """
-function sources_of(dir::AbstractString, files::Vector{SourceFile})
+function sources_of(dir::AbstractString, files::Vector{SourceFile}; macros::Bool=false)
     parsed = Any[parsed_file(dir, f.path) for f in files]
     shadowed = Set{Symbol}()
     for code in parsed
         code isa ParseFailure || union!(shadowed, own_macros(code))
     end
-    s = Sources(intersect!(shadowed, KNOWN_MACROS))
+    s = Sources(intersect!(shadowed, KNOWN_MACROS); macros)
     for (f, code) in zip(files, parsed)
         if code isa ParseFailure
             push!(s.definitions, other_definition(f.path, f.scope, string("does not parse: ", code.message), Symbol[]))
