@@ -34,34 +34,34 @@ end
 """
     SignatureCall(key)
 
-The text of a signature as a call, and what it calls:
-`Shapes.area(::Shapes.Circle)` and `Shapes.area` for
+The text of a signature as a call, and what it calls, as code:
+`Shapes.area(::Shapes.Circle)` and `:(Shapes.area)` for
 `Tuple{typeof(Shapes.area), Shapes.Circle}`, `Shapes.Circle(::Float64)` and
-`Shapes.Circle` for the constructor `Tuple{Type{Shapes.Circle},
-Core.Float64}`.  `key` itself, calling nothing (an empty callee), when it is
-not the text of a tuple type.
+`:(Shapes.Circle)` for the constructor `Tuple{Type{Shapes.Circle},
+Core.Float64}`.  `key` itself, calling nothing, when it is not the text of
+a tuple type.
 """
 struct SignatureCall
     text::String
-    callee::String
+    callee::Any
 end
 
 function SignatureCall(key::AbstractString)
     ex = try
         Meta.parse(key)
     catch
-        return SignatureCall(key, "")
+        return SignatureCall(key, nothing)
     end
     variables = Any[]
     while Meta.isexpr(ex, :where)
         append!(variables, ex.args[2:end])
         ex = ex.args[1]
     end
-    (Meta.isexpr(ex, :curly) && ex.args[1] === :Tuple && length(ex.args) >= 2) || return SignatureCall(key, "")
+    (Meta.isexpr(ex, :curly) && ex.args[1] === :Tuple && length(ex.args) >= 2) || return SignatureCall(key, nothing)
     callee = callee_expr(ex.args[2])
     call = Expr(:call, callee, Any[Expr(:(::), without_core(p)) for p in ex.args[3:end]]...)
     isempty(variables) || (call = Expr(:where, call, Any[without_core(v) for v in variables]...))
-    return SignatureCall(string(call), string(callee))
+    return SignatureCall(string(call), callee)
 end
 
 """
@@ -113,8 +113,8 @@ end
 function Layout(trace::Trace)
     methods = SignatureCall[SignatureCall(m.key) for m in trace.methods]
     signatures = SignatureCall[SignatureCall(s.text) for s in trace.signatures]
-    callees = Set{String}(c.callee for c in methods if !isempty(c.callee))
-    own_calls = BitVector([c.callee in callees for c in signatures])
+    callees = Set{Any}(c.callee for c in methods if c.callee !== nothing)
+    own_calls = BitVector([c.callee !== nothing && c.callee in callees for c in signatures])
     texts = String[c.text for c in methods]
     widest = maximum(c -> textwidth(c.text), signatures[own_calls]; init=0)
     for r in trace.items

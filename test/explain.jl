@@ -61,13 +61,13 @@ end
     @test R.call_text("Tuple{}") == "Tuple{}"
     @test R.call_text("Tuple{") == "Tuple{"
     # What it calls.
-    @test R.SignatureCall("Tuple{typeof(Shapes.area), Shapes.Circle}").callee == "Shapes.area"
-    @test R.SignatureCall("Tuple{TypeEq{Shapes.Circle}, Core.Float64}").callee == "Shapes.Circle"
-    @test R.SignatureCall("Tuple{Core.TypeEgal{Shapes.Circle}, Core.Float64}").callee == "Shapes.Circle"
-    @test R.SignatureCall("Tuple{typeof(P.f), Type{T}} where T").callee == "P.f"
-    @test R.SignatureCall("Tuple{Shapes.Poly, Core.Int64}").callee == "::Shapes.Poly"
-    @test isempty(R.SignatureCall("Tuple{").callee)
-    @test isempty(R.SignatureCall("Shapes.Circle").callee)
+    @test R.SignatureCall("Tuple{typeof(Shapes.area), Shapes.Circle}").callee == :(Shapes.area)
+    @test R.SignatureCall("Tuple{TypeEq{Shapes.Circle}, Core.Float64}").callee == :(Shapes.Circle)
+    @test R.SignatureCall("Tuple{Core.TypeEgal{Shapes.Circle}, Core.Float64}").callee == :(Shapes.Circle)
+    @test R.SignatureCall("Tuple{typeof(P.f), Type{T}} where T").callee == :(P.f)
+    @test R.SignatureCall("Tuple{Shapes.Poly, Core.Int64}").callee == :(::Shapes.Poly)
+    @test R.SignatureCall("Tuple{").callee === nothing
+    @test R.SignatureCall("Shapes.Circle").callee === nothing
 end
 
 @testitem "paths are written relative to the directory of every recorded file" setup=[Package, Explained] begin
