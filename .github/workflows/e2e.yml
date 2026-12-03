@@ -1,11 +1,12 @@
 # End to end: the action of this repository on the example package of the
 # tests.  A step records, and later steps restore the recording from the cache
-# of GitHub Actions and select, before and after a change of a method.
+# of GitHub Actions and select, before and after a change of a method.  It
+# runs on a pull request and when it is run by hand: a push to the default
+# branch records every time, and never selects.
 name: E2E
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
 jobs:
   e2e:
     runs-on: ubuntu-latest
@@ -16,15 +17,12 @@ jobs:
       KEY: action-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: nightly
+      - uses: ./.github/actions/julia
       - uses: julia-actions/cache@v2
       - id: recorded
         uses: ./
         with:
           project: ${{ env.PROJECT }}
-          record: always
           key: ${{ env.KEY }}
       - name: Every test item ran and was recorded
         run: test "${{ steps.recorded.outputs.mode }}/${{ steps.recorded.outputs.updated }}/${{ steps.recorded.outputs.passed }}" = recorded/true/true
@@ -34,7 +32,6 @@ jobs:
         uses: ./
         with:
           project: ${{ env.PROJECT }}
-          record: never
           key: ${{ env.KEY }}
       - name: Nothing changed, and no test item ran
         run: test "${{ steps.unchanged.outputs.mode }}/${{ steps.unchanged.outputs.updated }}/${{ steps.unchanged.outputs.passed }}" = skipped/false/true
@@ -45,7 +42,6 @@ jobs:
         uses: ./
         with:
           project: ${{ env.PROJECT }}
-          record: never
           key: ${{ env.KEY }}
       - name: The test items that use the method ran
         run: test "${{ steps.changed.outputs.mode }}/${{ steps.changed.outputs.updated }}/${{ steps.changed.outputs.passed }}" = selected/false/true
