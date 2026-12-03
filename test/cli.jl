@@ -104,7 +104,7 @@ end
         @test CLI.read_report(joinpath(dir, "none.tsv")) === nothing
         trace = joinpath(dir, "trace.tsv")
         write(trace, "V\t3\nI\ta\nI\tb\nM\tI\n")
-        @test CLI.count_items(trace) == 2
+        @test R.trace_item_count(trace) == 2
     end
 end
 

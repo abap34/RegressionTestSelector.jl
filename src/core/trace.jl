@@ -235,6 +235,14 @@ function trace_assumptions(path::AbstractString)
     return ()
 end
 
+"""
+    trace_item_count(path) -> Int
+
+The count of the test items of the recording at `path`, from the tags of
+its records.
+"""
+trace_item_count(path::AbstractString) = count(line -> first(split(line, '\t'; limit=2)) == Tag.ITEM, eachline(path))
+
 # ------------------------------------------------------------------ the code
 
 # The macros whose value is where they are written.

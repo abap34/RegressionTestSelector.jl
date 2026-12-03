@@ -15,9 +15,9 @@ module RegressionTestSelectorCLI
 using ArgParse: ArgParse, ArgParseError, ArgParseSettings, add_arg_table!, parse_args
 using RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, FLOWS_FILE, GitHubVars,
     IgnoredPaths, MODE_RECORD, MODE_SELECT, PUSH_EVENT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN,
-    REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE, TRACE_VERSION, Tag, assumptions_text, changed_file, env_pairs,
+    REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE, TRACE_VERSION, assumptions_text, changed_file, env_pairs,
     flow_text, ignored, parse_assumptions, read_digests, read_flows, read_github, recording_file, sha256,
-    trace_assumptions, trace_version, unfield, unfollowed_files, write_digests
+    trace_assumptions, trace_item_count, trace_version, unfield, unfollowed_files, write_digests
 
 # The name of the app, and its commands, arguments and options as they are
 # written on the command line.
@@ -197,9 +197,6 @@ function version_warning(trace::AbstractString)
         "Test with the version of RegressionTestSelector that the action runs.")
 end
 
-# The count of the test items of a recording.
-count_items(trace::AbstractString) = count(line -> startswith(line, Tag.ITEM * "\t"), eachline(trace))
-
 """
     read_report(path) -> Union{Nothing,NamedTuple}
 
@@ -248,7 +245,7 @@ function test_job(o::JobOptions; julia::Cmd=Base.julia_cmd(), github::GitHubVars
         passed = run_tests(julia, o.pkgdir, EnvVars(; mode=MODE_RECORD, assume=o.assume))
         updated = isfile(trace)
         updated && write_digests(files, now)
-        items = updated ? count_items(trace) : nothing
+        items = updated ? trace_item_count(trace) : nothing
         warning = updated ? version_warning(trace) : nothing
         return JobReport(:recorded, passed, updated, reason, items, items, time() - started, warning)
     end
