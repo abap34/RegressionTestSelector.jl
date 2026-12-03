@@ -124,16 +124,16 @@ function own_methods(t::Target)
 end
 
 """
-    own_module_names(t) -> Vector{String}
+    extension_names(t) -> Vector{String}
 
-The names of the top modules of the package: its own, and those of its
-extensions (`[extensions]` of its `Project.toml`), which a recording names
-also when they are not loaded now.
+The names of the extensions of the package (`[extensions]` of its
+`Project.toml`), sorted, which a recording names also when they are not
+loaded now.
 """
-function own_module_names(t::Target)
+function extension_names(t::Target)
     project = Base.parsed_toml(joinpath(t.dir, "Project.toml"))
     extensions = get(project, "extensions", Dict{String,Any}())::Dict{String,Any}
-    return [string(nameof(t.root)); sort!(collect(keys(extensions)))]
+    return sort!(collect(keys(extensions)))
 end
 
 """

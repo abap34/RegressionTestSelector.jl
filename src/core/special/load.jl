@@ -34,7 +34,7 @@ when the extension was precompiled, in another process, which may have
 called methods of the package and kept what they returned.
 """
 function extensions_with_load_code(t::Target, now::Vector{Definition})
-    extensions = own_module_names(t)[2:end]
+    extensions = extension_names(t)
     found = Set{String}()
     for d in now
         (d.kind == OTHER_KIND && !is_module_header(d) && !calls_base_alone(d, imported_names(now, d.file))) || continue

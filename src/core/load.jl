@@ -132,10 +132,10 @@ extension_digest(dir::AbstractString, name::AbstractString) =
 """
     extension_digests(t) -> Vector{Pair{String,String}}
 
-The extensions of the package (`own_module_names`), each with a digest of
+The extensions of the package (`extension_names`), each with a digest of
 its files.
 """
-extension_digests(t::Target) = [name => extension_digest(t.dir, name) for name in own_module_names(t)[2:end]]
+extension_digests(t::Target) = [name => extension_digest(t.dir, name) for name in extension_names(t)]
 
 """
     extension_of(file, names) -> Union{Nothing,String}
