@@ -1,7 +1,5 @@
 # RegressionTestSelector.jl
 
-[![Aqua](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
-
 <p align="center">
   <img src="assets/selection.gif" alt="RegressionTestSelector.jl reads the diff and the test items, runs the test items that the change can affect, and skips the rest." width="880">
 </p>
@@ -121,13 +119,15 @@ To keep the test items independent, we provide a helper: running them in a rando
 RTS_SHUFFLE=on julia --project -e 'using Pkg; Pkg.test()'
 ```
 
-### Some kinds of reflection
-
-The selector does not follow these:
+### What the selector does not follow
 
 - `@cfunction` and `OpaqueClosure`;
 - overlay method tables;
-- code that depends on the line of a method (`which(f, types).line`).
+- code that depends on the line of a method (`which(f, types).line`);
+- calls that the compiler folds into their results under `@assume_effects`;
+- generated functions whose generators read global variables;
+- tasks that a test item starts and that keep running while other test items run;
+- global state of Base or of other packages that one test item changes and another reads (`setprecision`, `global_logger`).
 
 The test items that depend on them have to be declared with `@noskip`, so that they always run.
 
@@ -141,3 +141,6 @@ When the selector cannot tell which test items a change of the code can affect, 
 - **A change of top-level code that is not a definition**, such as `push!(REGISTRY, Circle)`, or of a macro that such code calls.
 - **Type piracy.** A method that can be called without a type of the package, such as a method of `Base.show` for `Vector{Int}`, was added, changed or is gone.
 
+## Acknowledgments
+
+The interface for writing tests (`@testitem`, `@testsnippet` and `setup=[...]`) is modeled after [TestItems.jl](https://github.com/julia-testitems/TestItems.jl).
