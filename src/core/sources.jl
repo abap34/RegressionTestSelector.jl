@@ -5,10 +5,11 @@
 
 A definition of the package that is not a method: its kind, its file
 (relative to the package), the module that holds it (the `path` of its
-`Scope`), its name (of a type; empty otherwise), its code as text, for a type
-in a recording the types it named then (`Module.Name`), and, for an `other`
-definition read from the package, the names that its code uses (`uses_of`;
-empty for one read from a recording).
+`Scope`), its name (of a type, or of the module that a `module` header
+opens; empty otherwise), its code as text, for a type in a recording the
+types it named then (`Module.Name`), and, for an `other` definition read
+from the package, the names that its code uses (`uses_of`; empty for one
+read from a recording).
 """
 struct Definition
     kind::DefinitionKind
@@ -456,7 +457,7 @@ function collect!(s::Sources, file::String, scope::Scope, @nospecialize(ex))
         # docstring of the module is left out.
         def = without_doc(ex)::Expr
         name = def.args[2]::Symbol
-        push!(s.definitions, other_definition(file, scope, module_header(def.args[1], name), Symbol[]))
+        push!(s.definitions, Definition(OTHER_KIND, file, scope.path, name, module_header(def.args[1], name)))
         collect!(s, file, inner(scope, name), def.args[3])
     elseif calls_macro(ex, s.shadowed)
         # A macro of the package with the name of one that the classification
@@ -473,7 +474,7 @@ end
 # The text of the definition of a module, which is its header alone.
 const MODULE_HEADERS = Dict(true => "module ", false => "baremodule ")
 module_header(regular::Bool, name::Symbol) = string(MODULE_HEADERS[regular], name)
-is_module_header(d::Definition) = d.kind == OTHER_KIND && any(h -> d.text == h * last(split(d.text)), values(MODULE_HEADERS))
+is_module_header(d::Definition) = d.kind == OTHER_KIND && d.name !== NO_NAME
 
 # `lowerable`: what is lowered in place of `def`, as a macro expanded it.
 function collect_statement!(s::Sources, file::String, scope::Scope, @nospecialize(def), @nospecialize(lowerable=def))

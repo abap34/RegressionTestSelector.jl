@@ -130,7 +130,8 @@ end
     inner_module = Base.invokelatest(getglobal, pkg, :Inner)
     # `declared` is a function of `Inner`, not of `Pkg`: declaring it is a method definition only in `Inner`.
     s = collected("module Inner\nfunction declared end\nconst C = 1\nend")
-    @test [(d.mod, d.text) for d in s.definitions] == [(string(pkg), "module Inner"), (string(inner_module), "const C = 1")]
+    @test [(d.mod, d.name, d.text) for d in s.definitions] ==
+          [(string(pkg), :Inner, "module Inner"), (string(inner_module), R.NO_NAME, "const C = 1")]
     @test [d.kind for d in collected("function declared end").definitions] == [R.OTHER_KIND]
     # A docstring of the module is left out, and its statements are read one by one.
     documented = collected("\"doc\"\nmodule Inner\nconst C = 1\nend")
@@ -202,6 +203,8 @@ end
         (R.OTHER_KIND, "", "module A"), (R.EXPORT_KIND, "A", "export T"), (R.OTHER_KIND, "A", "module B"),
         (R.OTHER_KIND, "A.B", "const C = 1"), (R.OTHER_KIND, "", "baremodule D")]
     @test [(d.mod, d.name) for d in s.definitions if d.kind == R.TYPE_KIND] == [("", :T), ("A", :T)]
+    # The header of a module names it.
+    @test [d.name for d in s.definitions if R.is_module_header(d)] == [:A, :B, :D]
 end
 
 @testitem "the conditions of the if blocks of imports are code that runs" setup=[Package, Definitions] begin
