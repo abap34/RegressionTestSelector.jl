@@ -346,9 +346,10 @@ function uses(g::EdgeGraph, d::Dispatched)
         involved(g.target, sig) && push!(signatures, sig)
     end
     queries = Set{Query}()
-    parent = Dict(order)
-    # What the roots reach without lowering code (`reached_avoiding`), and
-    # without printing names either, when it is needed.
+    # What code that is not of Base or Core reaches (`reached_from_other_code`);
+    # what the roots reach without lowering code (`reached_avoiding`), and
+    # without printing names either: each when it is needed.
+    other = nothing
     plain = nothing
     unprinted = nothing
     for (i, _) in order
@@ -361,7 +362,10 @@ function uses(g::EdgeGraph, d::Dispatched)
         # followed by the names that the code finds through it (`CodeNames`), and a
         # call of `names(M)` in the code is one that it means (`CodeNames`).  A
         # question about names counts when other code asked it.
-        q.class == MODULE_NAMES && !through_other_code(g, parent, i) && continue
+        if q.class == MODULE_NAMES
+            other === nothing && (other = reached_from_other_code(g, order))
+            i in other || continue
+        end
         plain === nothing && (plain = reached_avoiding(j -> is_lowering(g, j), g, order))
         i in plain || continue
         if q.class == MODULE_NAMES
@@ -406,8 +410,13 @@ end
 
 # The nodes that the roots of `order` (`closure`) reach over the edges
 # without passing through a node that `avoid` says (`is_lowering`).
-function reached_avoiding(avoid, g::EdgeGraph, order::Vector{Pair{Int,Int}})
-    queue = Int[j for (j, from) in order if from == 0 && !avoid(j)]
+reached_avoiding(avoid, g::EdgeGraph, order::Vector{Pair{Int,Int}}) =
+    reached_from(g, Int[j for (j, from) in order if from == 0 && !avoid(j)], avoid)
+
+# The nodes that `starts` reach over the edges, themselves included, without
+# passing through a node that `avoid` says.
+function reached_from(g::EdgeGraph, starts::Vector{Int}, avoid)
+    queue = copy(starts)
     seen = Set{Int}(queue)
     k = 0
     while k < length(queue)
@@ -421,15 +430,11 @@ function reached_avoiding(avoid, g::EdgeGraph, order::Vector{Pair{Int,Int}})
     return seen
 end
 
-# Whether the path over the edges from a root to the node `i` (`parent`, 0
-# for a root) passes through code that is not of Base or Core.
-function through_other_code(g::EdgeGraph, parent::Dict{Int,Int}, i::Int)
-    while i != 0
-        m = graph_method(g.nodes[i])
-        m isa Method && !(Base.moduleroot(m.module) in (Base, Core)) && return true
-        i = parent[i]
-    end
-    return false
+# The nodes of `order` (`closure`) that a method that is not of Base or Core
+# reaches over the edges, itself included.
+function reached_from_other_code(g::EdgeGraph, order::Vector{Pair{Int,Int}})
+    other(j) = (m = graph_method(g.nodes[j]); m isa Method && !(Base.moduleroot(m.module) in (Base, Core)))
+    return reached_from(g, Int[j for (j, _) in order if other(j)], _ -> false)
 end
 
 """

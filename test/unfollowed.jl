@@ -90,12 +90,12 @@ end
         pkg = case_package(dir, "g() = 1\nexport g", "@test Main.ExtraPkg.exports_g(CasePkg)"; imports=", ExtraPkg")
         extra = auxiliary_package(dir, "exports_g(m::Module) = :g in names(m)")
         @test record!(pkg; extra=[extra]).ok
-        # Not yet: `names(m)` is dispatched from `exports_g`, so it is a root
-        # of the test item itself, of Base, and the closure reaches the
-        # question first from there (`through_other_code`).
-        @test_broken any(q -> q.class == R.MODULE_NAMES, only(R.recorded(recording(pkg), R.Reflection())))
+        # `names(m)` is dispatched from `exports_g`, so it is a root of the
+        # test item itself, of Base; the question counts all the same, as
+        # code of another package reaches it (`reached_from_other_code`).
+        @test any(q -> q.class == R.MODULE_NAMES, only(R.recorded(recording(pkg), R.Reflection())))
         plan = planned(pkg, CASE_SOURCE => ("export g" => ""); extra=[extra])
-        @test_broken chosen(plan) == ["regression"]
+        @test chosen(plan) == ["regression"]
     end
 end
 
