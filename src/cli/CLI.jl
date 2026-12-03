@@ -11,10 +11,11 @@ the selector depends on this module.
 """
 module CLI
 
-using ..RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, GitHubVars, IgnoredPaths, MODE_RECORD, MODE_SELECT,
-    PUSH_EVENT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN, REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE,
-    TRACE_VERSION, Tag, assumptions_text, changed_file, env_pairs, ignored, parse_assumptions, read_digests,
-    read_github, recording_file, sha256, trace_assumptions, trace_version, unfield, unfollowed_files, write_digests
+using ..RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, FLOWS_FILE, GitHubVars,
+    IgnoredPaths, MODE_RECORD, MODE_SELECT, PUSH_EVENT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN,
+    REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE, TRACE_VERSION, Tag, assumptions_text, changed_file, env_pairs,
+    flow_text, ignored, parse_assumptions, read_digests, read_flows, read_github, recording_file, sha256,
+    trace_assumptions, trace_version, unfield, unfollowed_files, write_digests
 
 # The commands and their options, as they are written on the command line.
 const COMMAND = "ci"
@@ -229,6 +230,7 @@ function test_job(o::JobOptions; julia::Cmd=Base.julia_cmd(), github::GitHubVars
     if reason !== nothing
         rm(trace; force=true)
         rm(files; force=true)
+        rm(recording_file(o.pkgdir, FLOWS_FILE); force=true)
         passed = run_tests(julia, o.pkgdir, EnvVars(; mode=MODE_RECORD, assume=o.assume))
         updated = isfile(trace)
         updated && write_digests(files, now)
@@ -349,6 +351,10 @@ function (@main)(args::Vector{String})
     show(stdout, MIME"text/plain"(), report)
     println()
     report.warning === nothing || println(warning_line(report.warning, github))
+    # The flows between the test items that the recording found, as warnings of the run.
+    if report.updated
+        foreach(f -> println(warning_line(flow_text(f), github)), read_flows(recording_file(parsed.pkgdir, FLOWS_FILE)))
+    end
     report_to_github(report, github)
     return report.passed ? 0 : 1
 end

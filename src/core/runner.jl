@@ -13,12 +13,14 @@ end
 # What the selector keeps in the directory `RECORDING_DIR` of the package
 # under test: the recording (`TRACE_FILE`), which `MODE_RECORD` writes and
 # `MODE_SELECT` and `MODE_PLAN` read; the report of the last selection
-# (`REPORT_FILE`, see `write_report`); and the digests of the files that the
-# tests do not follow when the recording was made (`FILES_FILE`), which the
-# command line of a job writes.
+# (`REPORT_FILE`, see `write_report`); the flows between the test items that
+# the recording found (`FLOWS_FILE`, see `write_flows`); and the digests of
+# the files that the tests do not follow when the recording was made
+# (`FILES_FILE`), which the command line of a job writes.
 const RECORDING_DIR = ".rts"
 const TRACE_FILE = "trace.tsv"
 const REPORT_FILE = "report.tsv"
+const FLOWS_FILE = "flows.tsv"
 const FILES_FILE = "files.tsv"
 
 # The file `name` of `RECORDING_DIR` of the package in the directory `pkgdir`.
@@ -34,17 +36,19 @@ const REPORT_ITEM = "item"
 const REPORT_RUN = "run"
 const REPORT_SKIP = "skip"
 
-const NO_HOOK = () -> nothing
+const NO_HOOK = Returns(nothing)
 
 # Runs `items` in one outer test set, which reports and throws at its end
-# when one of them failed; `before` and `after` run around every test item.
-# The outcomes are filled in as the items run, also when the set throws.
+# when one of them failed; `before` runs before every test item, and `after`
+# after it, with the test item and its module (`item_module`).  The outcomes
+# are filled in as the items run, also when the set throws.
 function run_items!(outcomes::Vector{Outcome}, items::Vector{Item}, package::Module; before=NO_HOOK, after=NO_HOOK)
     @testset "$(nameof(package))" begin
         for item in items
             before()
-            outcome = run_item(item, package)
-            after()
+            m = item_module(item, package)
+            outcome = run_item(item, package, m)
+            after(item, m)
             push!(outcomes, outcome)
         end
     end
@@ -125,7 +129,8 @@ function run_declared()
             try
                 # The test items define methods and load packages: what
                 # follows them runs in the newest world, where those are.
-                run_items!(outcomes, ordered, package; after=() -> Base.invokelatest(end_item!, recorder))
+                run_items!(outcomes, ordered, package;
+                    after=(_, m) -> Base.invokelatest(end_item!, recorder, m))
             finally
                 if length(outcomes) == length(ordered)
                     ran = time()
@@ -134,6 +139,8 @@ function run_declared()
                         "running the test items" => ran - prepared, "finishing" => time() - ran)
                     mkpath(dirname(trace_file))
                     write_trace(trace_file, trace)
+                    write_flows(recording_file(dir, FLOWS_FILE), recorder.flows)
+                    isempty(recorder.flows) || @warn flows_message(recorder.flows)
                 end
             end
         elseif vars.mode == MODE_SELECT || vars.mode == MODE_PLAN

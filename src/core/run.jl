@@ -39,20 +39,29 @@ function evaluate_setup(m::Module, item::Item)
 end
 
 """
-    run_item(item, package) -> Outcome
+    item_module(item, package) -> Module
 
-Evaluate `item` in a new module that uses `Test` and `package`, after the
-snippets that it names, inside a `@testset` named as the test item.  Call it
-inside an outer `@testset`, which reports and throws at its end.
+A new module for `item` to run in, which uses `Test` and `package`.
 """
-function run_item(item::Item, package::Module)
-    started = time_ns()
+function item_module(item::Item, package::Module)
     # A module binds its own name, so the name of the test item, which the
     # tests may use for something else, is not its name.  The
     # name is the same in every run: signatures can mention its types.
     m = Module(Symbol(ITEM_MODULE_PREFIX, item.name))
     Core.eval(m, :(using Test))
     Core.eval(m, using_package(package))
+    return m
+end
+
+"""
+    run_item(item, package, m=item_module(item, package)) -> Outcome
+
+Evaluate `item` in the module `m`, new and of `item` (`item_module`), after
+the snippets that it names, inside a `@testset` named as the test item.
+Call it inside an outer `@testset`, which reports and throws at its end.
+"""
+function run_item(item::Item, package::Module, m::Module=item_module(item, package))
+    started = time_ns()
     # The snippets draw the numbers that `@testset` would give its body: the
     # seed of the task is copied into the generator, as `@testset` copies it.
     # `Random.seed!` would draw the new state from the seed and change it, so

@@ -24,19 +24,22 @@ struct EdgeGraph
     nodes::Vector{Any}                   # Core.MethodInstance or Method
     out::Vector{Vector{Int}}
     signatures::Vector{Vector{Any}}      # involved signatures that the node's code resolved
+    globals::Vector{Vector{GlobalRef}}   # the globals that the node's code reads or writes
     decoded::BitVector
     # Specializations of generated functions of the package whose
     # generators have not run again yet.
     pending::Vector{Int}
 end
 
-EdgeGraph(t::Target) = EdgeGraph(t, IdDict{Any,Int}(), Any[], Vector{Int}[], Vector{Any}[], BitVector(), Int[])
+EdgeGraph(t::Target) =
+    EdgeGraph(t, IdDict{Any,Int}(), Any[], Vector{Int}[], Vector{Any}[], Vector{GlobalRef}[], BitVector(), Int[])
 
 function graph_node!(g::EdgeGraph, @nospecialize(x))
     get!(g.index, x) do
         push!(g.nodes, x)
         push!(g.out, Int[])
         push!(g.signatures, Any[])
+        push!(g.globals, GlobalRef[])
         push!(g.decoded, false)
         length(g.nodes)
     end
@@ -66,12 +69,15 @@ end
 # signature); a signature and the target of an `invoke` (the method table
 # instead of a target: a lookup that did not cover the signature).  A
 # `Core.PossiblyAmbiguous` marks the next item, and a `Core.Binding` is a
-# global binding, which the selection does not follow.
+# global binding, which the selection does not follow (`Crossing` keeps it).
 function decode_edges!(g::EdgeGraph, from::Int, edges::Core.SimpleVector)
     j = 1
     while j <= length(edges)
         e = edges[j]
-        if e isa Core.PossiblyAmbiguous || e isa Core.Binding
+        if e isa Core.PossiblyAmbiguous
+            j += 1
+        elseif e isa Core.Binding
+            push!(g.globals[from], e.globalref)
             j += 1
         elseif e isa Core.CodeInstance || e isa Core.MethodInstance || e isa Method
             edge_target!(g, from, e)
@@ -203,6 +209,8 @@ struct Uses
     signatures::Base.IdSet{Any}
     # What the code that it reaches asks of the method tables (`table_query`).
     queries::Vector{String}
+    # What it reaches besides the package (`Crossing`).
+    crossing::Crossing
 end
 
 # Whether a node of the graph (a method instance, a method, or the module
@@ -300,6 +308,30 @@ function reached_methods(g::EdgeGraph, order::Vector{Pair{Int,Int}})
 end
 
 """
+    crossing(g, dispatched, order) -> Crossing
+
+What the closure `order` of what `dispatched` holds reaches besides the
+package (`Crossing`): the methods of the code of the tests among its nodes
+and the globals of their code; the types of test items in what was
+dispatched, the calls through which a value of another test item reaches
+compiled code.
+"""
+function crossing(g::EdgeGraph, d::Dispatched, order::Vector{Pair{Int,Int}})
+    c = Crossing()
+    for (i, _) in order
+        m = graph_method(g.nodes[i])
+        if m isa Method && test_module(m.module)
+            m in c.methods || push!(c.methods, m)
+        end
+        append!(c.globals, g.globals[i])
+    end
+    foreach(mi -> note_types!(c, mi.specTypes), d.instances)
+    foreach(sig -> note_types!(c, sig), d.signatures)
+    unique!(c.globals)
+    return c
+end
+
+"""
     uses(g, dispatched) -> Uses
 
 What the calls in `dispatched` lead to over the edges.
@@ -340,7 +372,7 @@ function uses(g::EdgeGraph, d::Dispatched)
         end
         push!(queries, q)
     end
-    return Uses(reached_methods(g, order), signatures, sort!(collect(queries)))
+    return Uses(reached_methods(g, order), signatures, sort!(collect(queries)), crossing(g, d, order))
 end
 
 # The modules that lower code.  When a generated function is first called

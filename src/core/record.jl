@@ -19,8 +19,10 @@ end
 What a recording run keeps while the test items run: what the package was
 when the tests began (the packages that were loaded, its definitions that
 are not methods, what the names of its top-level code meant, and where the
-code that ran when it loaded is found, `load_roots`), and what each test
-item dispatched.  `assume` is what the recording assumes (`Assumption`).
+code that ran when it loaded is found, `load_roots`), what each test item
+dispatched, in which module each ran (`item_module`), and what each left in
+the process (`ProcessWatch`), from which a recording finds the flows
+between them (`found_flows`).  `assume` is what the recording assumes (`Assumption`).
 """
 struct Recorder
     target::Target
@@ -44,6 +46,12 @@ struct Recorder
     dispatched::Vector{Dispatched}
     # Seconds spent walking the dispatch cache at the boundaries.
     walking::Base.RefValue{Float64}
+    modules::Vector{Module}
+    watch::ProcessWatch
+    # Seconds spent reading what the test items left in the process (`observe!`).
+    watching::Base.RefValue{Float64}
+    # The flows between the test items, found with the recording (`recorded_trace`).
+    flows::Vector{Flow}
 end
 
 function Recorder(t::Target, assume::Tuple{Vararg{Assumption}}=())
@@ -63,18 +71,24 @@ function Recorder(t::Target, assume::Tuple{Vararg{Assumption}}=())
     take_dispatched!(t)
     take_invoked!(own)
     return Recorder(t, assume, Set(keys(Base.loaded_modules)), definitions, meanings, called, compiled, own, digests,
-        Dispatched[], Ref(0.0))
+        Dispatched[], Ref(0.0), Module[], ProcessWatch(), Ref(0.0), Flow[])
 end
 
 # What a test item dispatched is taken when it ends.  Between test items, the
 # runner dispatches only calls of `Base`, `Test` and this package, which are
-# not involved: nothing needs to be taken when the next one begins.
-function end_item!(r::Recorder)
+# not involved: nothing needs to be taken when the next one begins.  `m` is
+# the module in which the test item ran (`item_module`), in which the
+# recording reads its code when it is done (`found_flows`).
+function end_item!(r::Recorder, m::Module)
     started = time()
     d = take_dispatched!(r.target)
     append!(d.instances, take_invoked!(r.own))
     push!(r.dispatched, d)
     r.walking[] += time() - started
+    push!(r.modules, m)
+    started = time()
+    observe!(r.watch)
+    r.watching[] += time() - started
     return nothing
 end
 
@@ -85,11 +99,13 @@ The recording of a run of `items`, whose outcomes are `outcomes`.
 """
 function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outcome})
     t = r.target
-    timing = Pair{String,Float64}["walking the dispatch cache" => r.walking[]]
+    timing = Pair{String,Float64}["walking the dispatch cache" => r.walking[], "watching the process" => r.watching[]]
     timed(f, phase) = (started = time(); x = f(); push!(timing, phase => time() - started); x)
     uses = timed(() -> attribute(t, [r.dispatched; r.load_called; r.load_compiled]), "following the edges")
     compiled_uses = pop!(uses)
     called_uses = pop!(uses)
+    timed(() -> append!(r.flows, found_flows(r.watch, items, r.modules, uses, t.dir, [own_modules(t); Main])),
+        "finding the flows")
     names = timed(() -> Names(t), "naming")
     methods = own_methods(t)
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
