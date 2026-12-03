@@ -15,8 +15,10 @@
         items=[recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]),
             recorded_item(items[2], R.Outcome(1, 0, 0, 0, 0.25), [2], Int[])],
         records=(julia("1.15"),
-            R.Definitions() => R.DefinitionsRecord(R.Definition[], [String[], String[]], [["P.T", "P.f"], String[]]),
-            R.Exports() => R.ExportsRecord([["f", "x"], String[]], trues(2))))
+            R.Definitions() => R.DefinitionsRecord(R.Definition[],
+                Union{Nothing,Vector{R.QualifiedName}}[R.QualifiedName[], R.QualifiedName[]],
+                Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :T), Q(:P, :f)], R.QualifiedName[]]),
+            R.Exports() => R.ExportsRecord([[:f, :x], Symbol[]], trues(2))))
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
     # What `Dispatch` finds when the recorded methods `changed` changed; P is
@@ -148,7 +150,8 @@ end
     item = R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1))
     # h is gone; a call of `sum` names a changed type.
     changes = R.Changes(dispatch([3]),
-        R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{String}(), R.Touched(Set{Int}(), Set([2]), Set{String}())))
+        R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(),
+            R.Touched(Set{Int}(), Set([2]), Set{R.QualifiedName}())))
     notes = R.Notes(TREE, changes)
     hot = Set{Int}()
     R.leading_to_changes!(hot, R.MethodTree(TREE.items[1]), notes)
@@ -230,9 +233,9 @@ end
           [(text="the snippet S", note="changed")]
     @test rows(item(setup=[:S]); snippets=Dict(:S => "x = 1"), trace=with_snippet) == []
     # The names in its code that a change reaches.
-    names_f = (R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{String}(),
-            R.Touched(Set{Int}(), Set{Int}(), Set(["P.f", "P.T", "P.g"]))),
-        R.Exports() => R.ExportChanges(["x", "y"], false))
+    names_f = (R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(),
+            R.Touched(Set{Int}(), Set{Int}(), Set([Q(:P, :f), Q(:P, :T), Q(:P, :g)]))),
+        R.Exports() => R.ExportChanges([:x, :y], false))
     @test rows(item(); found=names_f) ==
           [(text="names P.T, P.f", note="which a changed type reaches"), (text="names x", note="whose export changed")]
 end

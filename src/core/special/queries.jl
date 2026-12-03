@@ -24,37 +24,44 @@ item names, calls with or reaches).
     Query
 
 A question that a test item asks (`QueryClass`), and what asks it: a global
-that its code means (`asker`, `hasmethod`: `named_query`), or a method of
-another package that its run reached (`asker`, `Base.which`), with what that
-method calls (`calls`, `jl_gf_invoke_lookup`: `table_query`), which is
-empty for a global.
+that its code means (`asker`, `Base.hasmethod`: `named_query`), or a method
+of another package that its run reached (`asker`, `Base.which`), with what
+that method calls (`calls`, `:jl_gf_invoke_lookup`: `table_query`), which
+is nothing for a global.  The asker is nothing for code that cannot be read,
+which asks every question.
 """
 struct Query
     class::QueryClass
-    asker::String
-    calls::String
+    asker::Union{Nothing,QualifiedName}
+    calls::Union{Nothing,Symbol}
 end
 
-Query(class::QueryClass, asker::String) = Query(class, asker, "")
+Query(class::QueryClass, asker::Union{Nothing,QualifiedName}) = Query(class, asker, nothing)
 
 # Whether the run of the test item reached the question (`table_query`), not its code.
-reached_query(q::Query) = !isempty(q.calls)
+reached_query(q::Query) = q.calls !== nothing
 
 # The question as one of the class `class`.
 with_class(q::Query, class::QueryClass) = Query(class, q.asker, q.calls)
 
 # The order in which a recording keeps the questions.
-query_order(q::Query) = (Int(q.class), q.asker, q.calls)
+query_order(q::Query) =
+    (Int(q.class), q.asker === nothing ? ((), Symbol()) : name_order(q.asker), something(q.calls, Symbol()))
 
-# The question for a person: `methods: hasmethod`, `methods: Base.which calls jl_gf_invoke_lookup`.
+# The question for a person: `methods: Base.hasmethod`, `methods: Base.which calls jl_gf_invoke_lookup`.
 const QUERY_CLASS_TEXT = Dict(WHOLE_TABLE => "all methods", SOME_METHODS => "methods", MODULE_NAMES => "names",
     PRINTED_NAMES => "printed names")
-query_text(q::Query) = string(QUERY_CLASS_TEXT[q.class], ": ", q.asker, reached_query(q) ? string(" calls ", q.calls) : "")
+const UNREAD_ASKER_TEXT = "code that cannot be read"
+query_text(q::Query) = string(QUERY_CLASS_TEXT[q.class], ": ", q.asker === nothing ? UNREAD_ASKER_TEXT : name_text(q.asker),
+    reached_query(q) ? string(" calls ", q.calls) : "")
 
-# A list of questions as the strings of a record (`list`), three by question, and back.
-query_strings(qs::Vector{Query}) = String[s for q in qs for s in (string(Int(q.class)), q.asker, q.calls)]
+# A list of questions as the strings of a record (`list`), three by question
+# (the asker as its list, `name_list`; empty where there is none), and back.
+query_strings(qs::Vector{Query}) = String[s for q in qs for s in (string(Int(q.class)),
+    q.asker === nothing ? "" : name_list(q.asker), q.calls === nothing ? "" : String(q.calls))]
 read_queries(v::Vector{String}) =
-    Query[Query(QueryClass(parse(Int, v[i])), v[i + 1], v[i + 2]) for i in 1:3:length(v)]
+    Query[Query(QueryClass(parse(Int, v[i])), isempty(v[i + 1]) ? nothing : read_name_list(v[i + 1]),
+                isempty(v[i + 2]) ? nothing : Symbol(v[i + 2])) for i in 1:3:length(v)]
 
 # The functions of the runtime that answer such questions, which Julia code
 # calls with `ccall`, and the builtins that do, by class.
@@ -84,7 +91,7 @@ const TABLE_QUERY_GLOBALS = Dict{Tuple{Base.PkgId,Symbol},QueryClass}(
     (INTERACTIVE_UTILS, :subtypes) => MODULE_NAMES)
 
 # What `@isdefined x` asks, which lowering writes as a form of its own.
-const ISDEFINED_QUERY = Query(MODULE_NAMES, "@isdefined")
+const ISDEFINED_QUERY = Query(MODULE_NAMES, QualifiedName((:Base,), Symbol("@isdefined")))
 
 """
     named_query(owner) -> Union{Nothing,Query}
@@ -93,7 +100,7 @@ The question that code asks by the global `owner` (`TABLE_QUERY_GLOBALS`), or no
 """
 function named_query(owner::GlobalRef)
     class = get(TABLE_QUERY_GLOBALS, (Base.PkgId(Base.moduleroot(owner.mod)), owner.name), nothing)
-    return class === nothing ? nothing : Query(class, String(owner.name))
+    return class === nothing ? nothing : Query(class, QualifiedName(owner))
 end
 
 # The symbol of the function that a `:foreigncall` calls, or nothing: lowered

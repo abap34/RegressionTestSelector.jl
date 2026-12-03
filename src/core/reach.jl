@@ -46,10 +46,10 @@ struct RecordedSignature
     kind::CalleeKind
     callee::String
     text::String
-    names::Vector{String}
+    names::Vector{QualifiedName}
 end
 
-RecordedSignature(kind::CalleeKind, callee::String, text::String) = RecordedSignature(kind, callee, text, String[])
+RecordedSignature(kind::CalleeKind, callee::String, text::String) = RecordedSignature(kind, callee, text, QualifiedName[])
 
 RecordedSignature(names::Names, @nospecialize(sig)) =
     RecordedSignature(callee_kind(callee_type(sig)), part_text(names, callee_type(sig)), signature_text(names, sig),

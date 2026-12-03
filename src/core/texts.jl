@@ -230,22 +230,34 @@ function owner_module(mod::Module, s::Symbol)
     end
 end
 
-# What `binding_owner` gives for a name that means nothing, and for one that
-# two modules that are used both export.
-const UNDEFINED_BINDING = "?"
-const AMBIGUOUS_BINDING = "ambiguous"
+# ---------------------------------------------------------------------- bindings
 
 """
-    binding_owner(ref) -> String
+    BindingState
 
-The global that the global name `ref` means, as text: its module and its
-name there, also through an import that renames it (`using Base: sum as
-total` means `Base.sum`).
+What a global name means when it means no global: nothing
+(`UNDEFINED_BINDING`), or a name that two modules that are used both export
+(`AMBIGUOUS_BINDING`).
 """
-function binding_owner(ref::GlobalRef)
+@enum BindingState UNDEFINED_BINDING AMBIGUOUS_BINDING
+
+# What a global name means (`binding_meaning`).
+const BindingMeaning = Union{QualifiedName,BindingState}
+
+meaning_text(q::QualifiedName) = name_text(q)
+meaning_text(s::BindingState) = s == UNDEFINED_BINDING ? "nothing" : "two globals"
+
+"""
+    binding_meaning(ref) -> BindingMeaning
+
+The global that the global name `ref` means: its module and its name there,
+also through an import that renames it (`using Base: sum as total` means
+`Base.sum`).
+"""
+function binding_meaning(ref::GlobalRef)
     isdefinedglobal(ref.mod, ref.name) || return UNDEFINED_BINDING
     owner = owner_ref(ref)
-    return owner === nothing ? AMBIGUOUS_BINDING : string(owner)
+    return owner === nothing ? AMBIGUOUS_BINDING : QualifiedName(owner)
 end
 
 # The global that `ref` means, followed through explicit imports, which may
@@ -298,7 +310,7 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
         print(io, ')')
     elseif x isa GlobalRef
         print(io, "G:", x.mod, '.', own_module(names.target, x.mod) ? stable_name(names, x.name) : x.name, '@',
-            binding_owner(x))
+            meaning_text(binding_meaning(x)))
     elseif x isa Core.SSAValue || x isa Core.SlotNumber
         print(io, x isa Core.SSAValue ? '%' : '_', x.id)
     elseif x isa Core.Argument
@@ -489,16 +501,14 @@ end
 
 # --------------------------------------------------------------- value refs
 
-qualified_name(D::DataType) = string(D.name.module, '.', D.name.name)
-
 # Names that lowering made up (`#f#12`) change from run to run.
 made_up(name::Symbol) = startswith(String(name), '#')
 
-function value_refs!(out::Set{String}, t::Target, @nospecialize(x))
+function value_refs!(out::Set{QualifiedName}, t::Target, @nospecialize(x))
     if x isa GlobalRef
         own_module(t, x.mod) && !made_up(x.name) || return out
         defined = isdefinedglobal(x.mod, x.name)
-        (defined && getglobal(x.mod, x.name) isa Function) || push!(out, string(x.mod, '.', x.name))
+        (defined && getglobal(x.mod, x.name) isa Function) || push!(out, QualifiedName(x))
     elseif x isa Type
         own_type_names!(out, t, x)
     elseif x isa QuoteNode
@@ -514,9 +524,9 @@ function value_refs!(out::Set{String}, t::Target, @nospecialize(x))
 end
 
 # The names of the package's types that `T` is made of.
-function own_type_names!(out::Set{String}, t::Target, @nospecialize(T))
+function own_type_names!(out::Set{QualifiedName}, t::Target, @nospecialize(T))
     any_datatype(T) do D
-        own_module(t, D.name.module) && !made_up(D.name.name) && push!(out, qualified_name(D))
+        own_module(t, D.name.module) && !made_up(D.name.name) && push!(out, QualifiedName(D))
         foreach(p -> own_type_names!(out, t, p), D.parameters)
         false
     end
@@ -524,26 +534,23 @@ function own_type_names!(out::Set{String}, t::Target, @nospecialize(T))
 end
 
 """
-    value_refs(t, m) -> Vector{String}
+    value_refs(t, m) -> Union{Nothing,Vector{QualifiedName}}
 
-What the code of `m` reads of the package other than its functions, as
-`Module.name`: the bindings that hold a type or another value, and the
-types that the code holds.  A change of a type of the package can change
-`m` through them (`select.jl`).
+What the code of `m` reads of the package other than its functions: the
+bindings that hold a type or another value, and the types that the code
+holds.  A change of a type of the package can change `m` through them
+(`Definitions`).  Nothing when the code cannot be read: then every change of
+a type is taken to change the method.
 """
 function value_refs(t::Target, m::Method)
-    out = Set{String}()
+    out = Set{QualifiedName}()
     try
         for cm in code_methods(m)
             isdefined(cm, :source) || continue
             value_refs!(out, t, Base.uncompressed_ir(cm).code)
         end
     catch
-        return [UNKNOWN_REFS]
+        return nothing
     end
-    return sort!(collect(out))
+    return sorted_names(out)
 end
-
-# What `value_refs` gives when the code cannot be read: every change of a
-# type is taken to change the method.
-const UNKNOWN_REFS = "*"

@@ -137,7 +137,7 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
     recorded = timed("digesting the methods") do
         RecordedMethod[RecordedMethod(method_key(names, m), get(() -> method_digest(names, m), r.digests, m),
-                           String(m.file), m.line, string(m.module), type_names(t, m.sig), own_callee(t, m.sig))
+                           String(m.file), m.line, fullname(m.module), type_names(t, m.sig), own_callee(t, m.sig))
                        for m in methods]
     end
     # Each type is named once; two types with the same text are one signature.

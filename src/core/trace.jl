@@ -1,4 +1,4 @@
-const TRACE_VERSION = "12"
+const TRACE_VERSION = "13"
 
 # How the records of the file of a recording begin; the records of a handler
 # begin with its own tag (`handler_tag`).
@@ -17,24 +17,23 @@ end
     RecordedMethod
 
 A method of the package in the recorded run: its key (the text of its
-signature), the digest of its code, where it is defined, its module, the
-types and functions of the package that its signature names (`type_names`),
-and whether it is a method of a function or type of the package
-(`own_callee`).
+signature), the digest of its code, where it is defined, its module
+(`(:Pkg, :Inner)`, `(:PkgExt,)`), the types and functions of the package
+that its signature names (`type_names`), and whether it is a method of a
+function or type of the package (`own_callee`).
 """
 struct RecordedMethod
     key::String
     digest::String
     file::String
     line::Int
-    # The module of the method (`Pkg.Inner`, `PkgExt`).
-    mod::String
-    signature_names::Vector{String}
+    mod::ModulePath
+    signature_names::Vector{QualifiedName}
     own_callee::Bool
 end
 
-RecordedMethod(key::String, digest::String, file::String, line::Int, mod::String="",
-               signature_names::Vector{String}=String[]) =
+RecordedMethod(key::String, digest::String, file::String, line::Int, mod::ModulePath=(),
+               signature_names::Vector{QualifiedName}=QualifiedName[]) =
     RecordedMethod(key, digest, file, line, mod, signature_names, false)
 
 method_location(m::RecordedMethod) = Location((m.file, m.line))
@@ -115,9 +114,24 @@ read_list(s::AbstractString) = isempty(s) ? String[] : [replace(x, "\\s" => ' ',
 list_field(v) = field(list(v))
 read_list_field(s::AbstractString) = read_list(unfield(s))
 
+# The path of a module as one field, and back.
+path_field(path::ModulePath) = list_field(path)
+read_path_field(s::AbstractString) = Tuple(Symbol.(read_list_field(s)))
+
+# A qualified name as a list of its parts (`P Inner T`), and back.
+name_list(q::QualifiedName) = list((q.path..., q.name))
+function read_name_list(s::AbstractString)
+    parts = Symbol.(read_list(s))
+    return QualifiedName(Tuple(parts[1:(end - 1)]), parts[end])
+end
+
+# Qualified names as one field, a list of their lists, and back.
+names_field(names) = list_field(name_list(q) for q in names)
+read_names_field(s::AbstractString) = QualifiedName[read_name_list(x) for x in read_list_field(s)]
+
 # A call signature as the fields of a record (`Tag.SIGNATURE`), and back.
-signature_fields(s::RecordedSignature) = (Int(s.kind), field(s.callee), field(s.text), list_field(s.names))
-read_signature(f) = RecordedSignature(CalleeKind(parse(Int, f[1])), unfield(f[2]), unfield(f[3]), read_list_field(f[4]))
+signature_fields(s::RecordedSignature) = (Int(s.kind), field(s.callee), field(s.text), names_field(s.names))
+read_signature(f) = RecordedSignature(CalleeKind(parse(Int, f[1])), unfield(f[2]), unfield(f[3]), read_names_field(f[4]))
 
 function write_line(io::IO, tag::String, fields...)
     print(io, tag)
@@ -140,8 +154,8 @@ function write_trace(path::AbstractString, t::Trace)
         write_line(io, Tag.ASSUMPTIONS, assumptions_text(t.assume))
         foreach(((name, d),) -> write_line(io, Tag.EXTENSION, field(name), d), t.extensions)
         for m in t.methods
-            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, field(m.mod),
-                list_field(m.signature_names), m.own_callee)
+            write_line(io, Tag.METHOD, field(m.key), m.digest, field(m.file), m.line, path_field(m.mod),
+                names_field(m.signature_names), m.own_callee)
         end
         foreach(s -> write_line(io, Tag.SIGNATURE, signature_fields(s)...), t.signatures)
         for name in sort!(collect(keys(t.snippets)))
@@ -183,8 +197,8 @@ function read_trace(path::AbstractString)
         elseif tag == Tag.EXTENSION
             push!(trace.extensions, unfield(f[2]) => String(f[3]))
         elseif tag == Tag.METHOD
-            push!(trace.methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), unfield(f[6]),
-                read_list_field(f[7]), parse(Bool, f[8])))
+            push!(trace.methods, RecordedMethod(unfield(f[2]), f[3], unfield(f[4]), parse(Int, f[5]), read_path_field(f[6]),
+                read_names_field(f[7]), parse(Bool, f[8])))
         elseif tag == Tag.SIGNATURE
             push!(trace.signatures, read_signature(f[2:end]))
         elseif tag == Tag.SNIPPET

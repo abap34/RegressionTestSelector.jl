@@ -3,21 +3,20 @@ const JuliaLowering = Base.JuliaLowering
 # ------------------------------------------------------------- types as values
 
 """
-    type_names(t, T) -> Vector{String}
+    type_names(t, T) -> Vector{QualifiedName}
 
-The types and functions of the package that the type `T` names, as
-`Module.name`, read from the type itself: the types that it is made of, and
-the function `f` of a `typeof(f)` in it.  `Tuple{typeof(P.f), Vector{P.T}}`
-names `P.f` and `P.T`.
+The types and functions of the package that the type `T` names, read from
+the type itself: the types that it is made of, and the function `f` of a
+`typeof(f)` in it.  `Tuple{typeof(P.f), Vector{P.T}}` names `P.f` and `P.T`.
 """
-type_names(t::Target, @nospecialize(T)) = sort!(collect(type_names!(Set{String}(), t, T)))
+type_names(t::Target, @nospecialize(T)) = sorted_names(type_names!(Set{QualifiedName}(), t, T))
 
-function type_names!(out::Set{String}, t::Target, @nospecialize(T))
+function type_names!(out::Set{QualifiedName}, t::Target, @nospecialize(T))
     any_datatype(T) do D
         if D <: Function && isdefined(D, :instance)
             function_name!(out, t, D.instance)
         elseif own_module(t, D.name.module) && !made_up(D.name.name)
-            push!(out, qualified_name(D))
+            push!(out, QualifiedName(D))
         end
         foreach(p -> held_names!(out, t, p), D.parameters)
         false
@@ -25,14 +24,14 @@ function type_names!(out::Set{String}, t::Target, @nospecialize(T))
     return out
 end
 
-function function_name!(out::Set{String}, t::Target, f::Function)
+function function_name!(out::Set{QualifiedName}, t::Target, f::Function)
     mod, name = parentmodule(f), nameof(f)
-    own_module(t, mod) && !made_up(name) && push!(out, string(mod, '.', name))
+    own_module(t, mod) && !made_up(name) && push!(out, QualifiedName(mod, name))
     return out
 end
 
 # The types and functions of the package that the value `v` is: a type, or a function.
-function held_names!(out::Set{String}, t::Target, @nospecialize(v))
+function held_names!(out::Set{QualifiedName}, t::Target, @nospecialize(v))
     v isa Type && return type_names!(out, t, v)
     v isa Function && return function_name!(out, t, v)
     return out
@@ -47,7 +46,7 @@ The globals that the code of a test item means, read from its syntax with
 its macros expanded and its scopes resolved (`JuliaLowering`), not from its
 text: a local variable is none of them, and a string is no name.
 
-- `refs`: the globals of the package, as `Module.name` where they are
+- `refs`: the globals of the package, by their names where they are
   defined.  An import is followed to its owner (`U` of `using P: T as U` is
   `P.T`); a constant that holds a type or function of the package adds it
   (`const S = P.T`), as does a type or function that a macro wrote into the
@@ -58,28 +57,28 @@ text: a local variable is none of them, and a string is no name.
   the globals that it means (`named_query`: `hasmethod` of `Base`, also by
   another name) and by `@isdefined` (`Query`).
 
-When the code could not be read, `refs` is `[UNKNOWN_REFS]` and `queries`
-asks every class of question: every change counts (`unknown_code`).
+When the code could not be read, `refs` is nothing and `queries` asks every
+class of question, as code that cannot be read (`Query`): every change
+counts.
 """
 struct CodeNames
-    refs::Vector{String}
-    implicit::Vector{String}
+    refs::Union{Nothing,Vector{QualifiedName}}
+    implicit::Vector{Symbol}
     queries::Vector{Query}
 end
 
-const UNKNOWN_NAMES = CodeNames([UNKNOWN_REFS], String[],
-    Query[Query(class, UNKNOWN_REFS) for class in instances(QueryClass)])
+const UNKNOWN_NAMES = CodeNames(nothing, Symbol[], Query[Query(class, nothing) for class in instances(QueryClass)])
 
 # What `CodeNames` is collected in, for the package `t` in the world `world`.
 struct Meanings
     t::Target
     world::UInt
-    refs::Set{String}
-    implicit::Set{String}
+    refs::Set{QualifiedName}
+    implicit::Set{Symbol}
     queries::Set{Query}
 end
 
-Meanings(t::Target) = Meanings(t, Base.get_world_counter(), Set{String}(), Set{String}(), Set{Query}())
+Meanings(t::Target) = Meanings(t, Base.get_world_counter(), Set{QualifiedName}(), Set{Symbol}(), Set{Query}())
 
 """
     code_names(t, m, item) -> CodeNames
@@ -99,7 +98,7 @@ function code_names(t::Target, m::Module, item::Item)
         ex isa Union{Expr,Symbol} || continue
         names!(found, m, ex) || return UNKNOWN_NAMES
     end
-    return CodeNames(sort!(collect(found.refs)), sort!(collect(found.implicit)), sort!(collect(found.queries); by=query_order))
+    return CodeNames(sorted_names(found.refs), sort!(collect(found.implicit)), sort!(collect(found.queries); by=query_order))
 end
 
 # Adds what `ex` means in `m`; false when it cannot be read.
@@ -130,7 +129,7 @@ end
 
 function global_names!(found::Meanings, ref::GlobalRef)
     kind = Base.binding_kind(Base.lookup_binding_partition(found.world, ref))
-    Base.is_some_implicit(kind) && push!(found.implicit, String(ref.name))
+    Base.is_some_implicit(kind) && push!(found.implicit, ref.name)
     isdefinedglobal(ref.mod, ref.name) || return
     owner = owner_ref(ref)
     owner === nothing && return
@@ -139,7 +138,7 @@ function global_names!(found::Meanings, ref::GlobalRef)
     value = constant_of(owner.mod, owner.name)
     # A module is no global that a change of the package changes.
     value isa Module && return
-    own_module(found.t, owner.mod) && !made_up(owner.name) && push!(found.refs, string(owner.mod, '.', owner.name))
+    own_module(found.t, owner.mod) && !made_up(owner.name) && push!(found.refs, QualifiedName(owner))
     held_names!(found.refs, found.t, value)
     return
 end
@@ -195,8 +194,7 @@ end
 
 constant_of(mod::Module, name::Symbol) = isdefinedglobal(mod, name) && isconst(mod, name) ? getglobal(mod, name) : nothing
 
-# Whether code whose `refs` (`CodeNames`) are these could not be read.
-unknown_code(refs::Vector{String}) = UNKNOWN_REFS in refs
-
-# Whether recorded names (`Module.name`, or `UNKNOWN_REFS`) have one of `changed`.
-means_any(names::Vector{String}, changed) = !isempty(changed) && (UNKNOWN_REFS in names || any(in(changed), names))
+# Whether recorded names (nothing: of code that could not be read, which
+# means every name) have one of `changed`.
+means_any(names::Union{Nothing,Vector{QualifiedName}}, changed) =
+    !isempty(changed) && (names === nothing || any(in(changed), names))

@@ -1,6 +1,8 @@
 @testsnippet Package begin
     const R = RegressionTestSelector
     const ROOT = pkgdir(RegressionTestSelector)
+    # The global `parts[end]` of the module whose path is the rest: `Q(:P, :T)` is `P.T`.
+    Q(parts::Symbol...) = R.QualifiedName(parts[1:(end - 1)], parts[end])
 end
 
 @testsnippet Quiet begin

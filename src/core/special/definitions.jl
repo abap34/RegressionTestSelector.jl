@@ -14,16 +14,18 @@ struct Definitions <: Handler end
 The definitions of the package that are not methods, read from its source
 files (`Definition`), what the code of each recorded method reads besides
 functions (`value_refs`), and what the code of each recorded test item
-means of the package (`CodeNames`), by index.
+means of the package (`CodeNames`), by index: nothing where the code could
+not be read.
 """
 struct DefinitionsRecord
     definitions::Vector{Definition}
-    method_refs::Vector{Vector{String}}
-    item_refs::Vector{Vector{String}}
+    method_refs::Vector{Union{Nothing,Vector{QualifiedName}}}
+    item_refs::Vector{Union{Nothing,Vector{QualifiedName}}}
 end
 
 record(::Definitions, run) =
-    DefinitionsRecord(run.definitions, [value_refs(run.target, m) for m in run.methods], [n.refs for n in run.meanings])
+    DefinitionsRecord(run.definitions, Union{Nothing,Vector{QualifiedName}}[value_refs(run.target, m) for m in run.methods],
+        Union{Nothing,Vector{QualifiedName}}[n.refs for n in run.meanings])
 
 # The definitions that are not methods of the recording `trace`.
 recorded_definitions(trace::Trace) = (recorded(trace, Definitions())::DefinitionsRecord).definitions
@@ -34,9 +36,6 @@ other_keys(definitions::Vector{Definition}) = [other_key(d) for d in definitions
 
 # An `other` definition for a person.
 other_text(d::Definition) = string(d.file, ": ", d.text)
-
-# The name of `Module.name` without its module.
-last_part(name::AbstractString) = name[(something(findlast('.', name), 0) + 1):end]
 
 # ------------------------------------------------------------------ the types
 
@@ -54,25 +53,25 @@ end
 """
     with_type_names(t, definitions) -> Vector{Definition}
 
-`definitions` with the types that each type definition names here, as
-`Module.Name`: the types of the package with that name, in a module whose
-name ends with the name of the definition's module (`Scope`).  That is its
-full name when the module is known; else the modules that hold the
-definition inside its file, and `T` at the top of such a file is every type
-named `T`.
+`definitions` with the types that each type definition names here: the
+types of the package with that name, in a module whose path ends with the
+path of the definition's module (`Scope`).  That is its full path when the
+module is known; else the modules that hold the definition inside its file,
+and `T` at the top of such a file is every type named `T`.
 """
 function with_type_names(t::Target, definitions::Vector{Definition})
-    by_name = Dict{Symbol,Vector{String}}()
-    foreach(T -> push!(get!(Vector{String}, by_name, T.name.name), qualified_name(T)), own_types(t))
-    named(d::Definition) = filter(q -> is_named(q, d), get(by_name, d.name, String[]))
+    by_name = Dict{Symbol,Vector{QualifiedName}}()
+    foreach(T -> push!(get!(Vector{QualifiedName}, by_name, T.name.name), QualifiedName(T)), own_types(t))
+    named(d::Definition) = filter(q -> is_named(q, d), get(by_name, d.name, QualifiedName[]))
     return Definition[d.kind == TYPE_KIND ? Definition(d.kind, d.file, d.mod, d.name, d.text, named(d), d.uses) : d
                       for d in definitions]
 end
 
-# Whether the type `qualified` (`Module.Name`) can be the one that `d` defines.
-function is_named(qualified::String, d::Definition)
-    suffix = isempty(d.mod) ? String(d.name) : string(d.mod, '.', d.name)
-    return qualified == suffix || endswith(qualified, "." * suffix)
+# Whether the type `q` can be the one that `d` defines: its name, in a module
+# whose path ends with the path of the module of `d`.
+function is_named(q::QualifiedName, d::Definition)
+    n = length(d.mod)
+    return q.name === d.name && length(q.path) >= n && q.path[(end - n + 1):end] == d.mod
 end
 
 # What `ex` (`Name` or `Module.Name`) means in `mod`, or nothing.
@@ -92,11 +91,11 @@ parsed_type(text::String) = type_definition(parsed_text(text))
 
 # The names, in the modules of the package, of the type that `ex` names.
 function type_names_of(t::Target, @nospecialize(ex))
-    out = String[]
+    out = QualifiedName[]
     ex === nothing && return out
     for mod in own_modules(t)
         T = Base.unwrap_unionall(resolved(mod, ex))
-        T isa DataType && T !== Any && push!(out, qualified_name(T))
+        T isa DataType && T !== Any && push!(out, QualifiedName(T))
     end
     return out
 end
@@ -108,7 +107,7 @@ supertype_of(text::String) = (def = parsed_type(text); def === nothing ? nothing
 # now.  `Parent{Int64}` and `Parent{Float64}` are different supertypes.
 function moved_supertypes(t::Target, before::String, after::String)
     old, new = supertype_of(before), supertype_of(after)
-    old == new && return String[]
+    old == new && return QualifiedName[]
     return union(type_names_of(t, unparameterized(old)), type_names_of(t, unparameterized(new)))
 end
 
@@ -128,11 +127,11 @@ item runs.
 struct TypeChanges
     changed::Vector{Definition}
     added::Vector{Definition}
-    names::Set{String}
+    names::Set{QualifiedName}
     reason::Union{Nothing,String}
 end
 
-TypeChanges() = TypeChanges(Definition[], Definition[], Set{String}(), nothing)
+TypeChanges() = TypeChanges(Definition[], Definition[], Set{QualifiedName}(), nothing)
 
 Base.isempty(c::TypeChanges) = isempty(c.changed) && isempty(c.added)
 
@@ -154,8 +153,8 @@ function type_changes(trace::Trace, t::Target, now::Vector{Definition})
     before = Dict(type_key(d) => d for d in recorded_definitions(trace) if d.kind == TYPE_KIND)
     after = Dict(type_key(d) => d for d in now if d.kind == TYPE_KIND)
     changed, added = Definition[], Definition[]
-    types = Set{String}()        # the changed types
-    supertypes = Set{String}()   # the types whose subtypes changed
+    types = Set{QualifiedName}()        # the changed types
+    supertypes = Set{QualifiedName}()   # the types whose subtypes changed
     for (key, d) in before
         a = get(after, key, nothing)
         a !== nothing && a.text == d.text && continue
@@ -191,9 +190,9 @@ end
 
 # The changed `types`, the types they reach (subtypes, types whose fields
 # hold them) and the bindings whose value is one of them or holds one.
-function reached_names(t::Target, types::Set{String})
+function reached_names(t::Target, types::Set{QualifiedName})
     own = own_types(t)
-    seeds = Base.IdSet{Core.TypeName}(T.name for T in own if qualified_name(T) in types)
+    seeds = Base.IdSet{Core.TypeName}(T.name for T in own if QualifiedName(T) in types)
     grew = true
     while grew
         grew = false
@@ -206,12 +205,12 @@ function reached_names(t::Target, types::Set{String})
         end
     end
     names = copy(types)
-    foreach(T -> T.name in seeds && push!(names, qualified_name(T)), own)
+    foreach(T -> T.name in seeds && push!(names, QualifiedName(T)), own)
     for mod in own_modules(t), name in Base.names(mod; all=true)
         (isdefinedglobal(mod, name) && !made_up(name)) || continue
         v = getglobal(mod, name)
         (v isa Function || v isa Module) && continue
-        mentions(v isa Type ? v : typeof(v), seeds) && push!(names, string(mod, '.', name))
+        mentions(v isa Type ? v : typeof(v), seeds) && push!(names, QualifiedName(mod, name))
     end
     return names
 end
@@ -219,13 +218,14 @@ end
 # Adds the constants that top-level code computes from one of `names`, and
 # from those constants in turn, until no constant is added: `const C =
 # sizeof(T)` and `const D = C` both change with `T`.  Code reads a name when
-# the name is among the names that it uses (`Definition`), by its last part:
-# `M.T` uses `T`.  A reason when such code is not a constant, else nothing.
-function computed_constants!(names::Set{String}, t::Target, now::Vector{Definition})
+# the name is among the names that it uses (`Definition`), without its
+# module: `M.T` uses `T`.  A reason when such code is not a constant, else
+# nothing.
+function computed_constants!(names::Set{QualifiedName}, t::Target, now::Vector{Definition})
     pending = collect(names)          # the names whose readers are not followed yet
     followed = falses(length(now))    # the definitions already followed
     while !isempty(pending)
-        wanted = Set{Symbol}(Symbol(last_part(n)) for n in pending)
+        wanted = Set{Symbol}(n.name for n in pending)
         empty!(pending)
         for (i, d) in enumerate(now)
             (d.kind == OTHER_KIND && !followed[i] && any(in(wanted), d.uses)) || continue
@@ -233,7 +233,7 @@ function computed_constants!(names::Set{String}, t::Target, now::Vector{Definiti
             constant = defined_constant(parsed_text(d.text))
             constant === nothing && return "top-level code that names a changed type or constant: $(d.file): $(d.text)"
             for mod in own_modules(t)
-                name = string(mod, '.', constant)
+                name = QualifiedName(mod, constant)
                 if isdefinedglobal(mod, constant) && !(name in names)
                     push!(names, name)
                     push!(pending, name)
@@ -245,11 +245,11 @@ function computed_constants!(names::Set{String}, t::Target, now::Vector{Definiti
 end
 
 """
-    constant_changes(trace, t, now) -> Union{Set{String},String}
+    constant_changes(trace, t, now) -> Union{Set{QualifiedName},String}
 
 The constants whose definitions changed since the recording (`const X =
-...`: another value, added or gone), as `Module.name` names, with the
-constants that top-level code computes from them (`computed_constants!`).
+...`: another value, added or gone), with the constants that top-level code
+computes from them (`computed_constants!`).
 A reason instead, when every test item runs: a changed definition that is
 not a method is not one of a constant; a macro of the package reads one of
 the constants (what it wrote into code when the package loaded is not
@@ -259,16 +259,16 @@ generator) and through its own code, as on a changed type (`touched`).
 """
 function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     before, after = other_keys(recorded_definitions(trace)), other_keys(now)
-    before == after && return Set{String}()
+    before == after && return Set{QualifiedName}()
     sort(before) == sort(after) && return "the definitions that are not methods moved"
     changed = [[d for d in recorded_definitions(trace) if d.kind == OTHER_KIND && !(other_key(d) in after)];
                [d for d in now if d.kind == OTHER_KIND && !(other_key(d) in before) && !includes_new_file(t, trace, d)]]
-    names = Set{String}()
+    names = Set{QualifiedName}()
     for d in changed
         constant = defined_constant(parsed_text(d.text))
         constant === nothing && return "a definition that is not a method changed: $(other_text(d))"
-        candidates = String[string(mod, '.', constant) for mod in own_modules(t) if isdefinedglobal(mod, constant)]
-        isempty(d.mod) || push!(candidates, string(d.mod, '.', constant))
+        candidates = QualifiedName[QualifiedName(mod, constant) for mod in own_modules(t) if isdefinedglobal(mod, constant)]
+        isempty(d.mod) || push!(candidates, QualifiedName(d.mod, constant))
         # A file that the package includes while it runs defines it, in no module seen here.
         isempty(candidates) && return "a changed constant that no module of the package defines now: $(other_text(d))"
         union!(names, candidates)
@@ -279,8 +279,8 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     for (id, m) in enumerate(trace.methods)
         is_macro(trace, id) && any(in(names), refs[id]) && return "a macro of the package reads a changed constant: $(m.key)"
     end
-    # A type definition names it by its last part (`NTuple{N,Int}`), in its syntax.
-    wanted = Set{Symbol}(Symbol(last_part(n)) for n in names)
+    # A type definition names it without its module (`NTuple{N,Int}`), in its syntax.
+    wanted = Set{Symbol}(n.name for n in names)
     for d in now
         d.kind == TYPE_KIND || continue
         ex = parsed_text(d.text)
@@ -324,12 +324,12 @@ item may mean (`CodeNames`).
 struct Touched
     methods::Set{Int}
     signatures::Set{Int}
-    names::Set{String}
+    names::Set{QualifiedName}
 end
 
-Touched() = Touched(Set{Int}(), Set{Int}(), Set{String}())
+Touched() = Touched(Set{Int}(), Set{Int}(), Set{QualifiedName}())
 
-function touched(trace::Trace, names::Set{String})
+function touched(trace::Trace, names::Set{QualifiedName})
     isempty(names) && return Touched()
     refs = (recorded(trace, Definitions())::DefinitionsRecord).method_refs
     methods = Set{Int}(id for (id, m) in enumerate(trace.methods)
@@ -343,12 +343,12 @@ end
 """
     DefinitionChanges
 
-The changed types (`TypeChanges`), the changed constants, as `Module.name`
-names, and what they touch in the recording (`Touched`).
+The changed types (`TypeChanges`), the changed constants, and what they
+touch in the recording (`Touched`).
 """
 struct DefinitionChanges
     types::TypeChanges
-    constants::Set{String}
+    constants::Set{QualifiedName}
     touched::Touched
 end
 
@@ -375,7 +375,7 @@ end
 
 function shown(::Definitions, c::DefinitionChanges, ::Trace)
     types = ShownRow[[row(type_text(d), "changed") for d in c.types.changed]; [row(type_text(d), "added") for d in c.types.added]]
-    isempty(c.types) || push!(types, row(string("which reach ", join(sort!(collect(c.types.names)), ", "))))
+    isempty(c.types) || push!(types, row(string("which reach ", join(name_text.(sorted_names(c.types.names)), ", "))))
     return [Shown("types", types),
         Shown("readers", ShownRow[], [id => "reads a changed type or names one" for id in sort!(collect(c.touched.methods))],
             Pair{Int,String}[]),
@@ -385,8 +385,8 @@ end
 
 function item_rows(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
     refs = (recorded(trace, Definitions())::DefinitionsRecord).item_refs[k]
-    found = String[n for n in refs if n in c.touched.names]
-    return isempty(found) ? ShownRow[] : [row(string("names ", join(found, ", ")), "which a changed type reaches")]
+    found = QualifiedName[n for n in something(refs, QualifiedName[]) if n in c.touched.names]
+    return isempty(found) ? ShownRow[] : [row(string("names ", join(name_text.(found), ", ")), "which a changed type reaches")]
 end
 
 # ------------------------------------------------------------------- the rows
@@ -395,27 +395,44 @@ const DEFINITIONS_TAG = "D"
 const DEFINITION_ROW = "definition"
 const METHOD_REFS_ROW = "method"
 const ITEM_REFS_ROW = "item"
+# The code of a method or test item that could not be read.
+const UNREAD_METHOD_ROW = "unread method"
+const UNREAD_ITEM_ROW = "unread item"
 
 handler_tag(::Definitions) = DEFINITIONS_TAG
 
+# The rows of what code reads, by index: `row` where it reads something, `unread` where it could not be read.
+function refs_rows(refs::Vector{Union{Nothing,Vector{QualifiedName}}}, row::String, unread::String)
+    out = Vector{String}[]
+    for (id, r) in enumerate(refs)
+        r === nothing ? push!(out, [unread, string(id)]) : isempty(r) || push!(out, [row, string(id), names_field(r)])
+    end
+    return out
+end
+
 function rows(::Definitions, d::DefinitionsRecord)
-    out = Vector{String}[[DEFINITION_ROW, string(Int(x.kind)), field(x.file), field(x.mod), field(String(x.name)),
-                          list_field(x.qualified), field(x.text)] for x in d.definitions]
-    append!(out, [[METHOD_REFS_ROW, string(id), list_field(refs)] for (id, refs) in enumerate(d.method_refs) if !isempty(refs)])
-    append!(out, [[ITEM_REFS_ROW, string(k), list_field(refs)] for (k, refs) in enumerate(d.item_refs) if !isempty(refs)])
+    out = Vector{String}[[DEFINITION_ROW, string(Int(x.kind)), field(x.file), path_field(x.mod), field(String(x.name)),
+                          names_field(x.qualified), field(x.text)] for x in d.definitions]
+    append!(out, refs_rows(d.method_refs, METHOD_REFS_ROW, UNREAD_METHOD_ROW))
+    append!(out, refs_rows(d.item_refs, ITEM_REFS_ROW, UNREAD_ITEM_ROW))
     return out
 end
 
 function from_rows(::Definitions, rows::Vector{Vector{String}}, trace)
-    d = DefinitionsRecord(Definition[], [String[] for _ in trace.methods], [String[] for _ in trace.items])
+    d = DefinitionsRecord(Definition[], Union{Nothing,Vector{QualifiedName}}[QualifiedName[] for _ in trace.methods],
+        Union{Nothing,Vector{QualifiedName}}[QualifiedName[] for _ in trace.items])
     for f in rows
         if f[1] == DEFINITION_ROW
-            push!(d.definitions, Definition(DefinitionKind(parse(Int, f[2])), unfield(f[3]), unfield(f[4]),
-                Symbol(unfield(f[5])), unfield(f[7]), read_list_field(f[6])))
+            push!(d.definitions, Definition(DefinitionKind(parse(Int, f[2])), unfield(f[3]), read_path_field(f[4]),
+                Symbol(unfield(f[5])), unfield(f[7]), read_names_field(f[6])))
         elseif f[1] == METHOD_REFS_ROW
-            d.method_refs[parse(Int, f[2])] = read_list_field(f[3])
+            d.method_refs[parse(Int, f[2])] = read_names_field(f[3])
         elseif f[1] == ITEM_REFS_ROW
-            d.item_refs[parse(Int, f[2])] = read_list_field(f[3])
+            d.item_refs[parse(Int, f[2])] = read_names_field(f[3])
+        elseif f[1] == UNREAD_METHOD_ROW
+            d.method_refs[parse(Int, f[2])] = nothing
+        elseif f[1] == UNREAD_ITEM_ROW
+            d.item_refs[parse(Int, f[2])] = nothing
         end
     end
     return d

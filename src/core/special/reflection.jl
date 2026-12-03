@@ -30,7 +30,7 @@ function table_query(t::Target, m::Method)
         end
         for st in code
             found = asked(st)
-            found === nothing || return Query(found.second, string(m.module, '.', m.name), String(found.first))
+            found === nothing || return Query(found.second, QualifiedName(m.module, m.name), found.first)
         end
         return nothing
     end
@@ -45,7 +45,7 @@ whether it is a method of a function or type of the package (`own_callee`).
 """
 struct AddedOrGone
     key::String
-    names::Vector{String}
+    names::Vector{QualifiedName}
     own_callee::Bool
 end
 
@@ -57,17 +57,17 @@ function added_or_gone_methods(trace::Trace, t::Target, methods::MethodChanges, 
     return sort!([added; gone]; by=a -> a.key)
 end
 
-# Whether the `k`th test item names `name` (`Module.name`) of the package: its
-# code means it (`CodeNames`, kept by `Definitions`), or a call that it made names it.
-names_in_item(trace::Trace, k::Int, name::String) =
+# Whether the `k`th test item names `name` of the package: its code means it
+# (`CodeNames`, kept by `Definitions`), or a call that it made names it.
+names_in_item(trace::Trace, k::Int, name::QualifiedName) =
     means_any((recorded(trace, Definitions())::DefinitionsRecord).item_refs[k], (name,)) ||
     any(id -> name in trace.signatures[id].names, trace.items[k].signatures)
 
-# Whether the `k`th test item may print the name `name` (unqualified): its
-# code means a global by that name, or finds it through `using` (kept by
+# Whether the `k`th test item may print the name `name` (without its module):
+# its code means a global by that name, or finds it through `using` (kept by
 # `Exports`), or a call that it made or a method that it used names one.
-function printed_in_item(trace::Trace, k::Int, name::String)
-    named(names) = UNKNOWN_REFS in names || any(q -> last_part(q) == name, names)
+function printed_in_item(trace::Trace, k::Int, name::Symbol)
+    named(names) = names === nothing || any(q -> q.name === name, names)
     named((recorded(trace, Definitions())::DefinitionsRecord).item_refs[k]) && return true
     name in (recorded(trace, Exports())::ExportsRecord).implicit[k] && return true
     r = trace.items[k]

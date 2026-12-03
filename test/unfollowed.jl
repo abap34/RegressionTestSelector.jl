@@ -75,7 +75,7 @@ end
     mktempdir() do dir
         pkg = two_items(dir, "g(x, y) = 0", "isempty(Test.detect_ambiguities(PiratePkg))")
         @test record!(pkg).ok
-        @test any(q -> q.calls == "jl_matching_methods", queries_of(recording(pkg), "uses"))
+        @test any(q -> q.calls === :jl_matching_methods, queries_of(recording(pkg), "uses"))
         edit = PIRATE_SOURCE => ("g(x, y) = 0" => "g(x, y) = 0\ng(x::Int, y) = 1\ng(x, y::Int) = 2")
         plan = planned(pkg, edit)
         @test chosen(plan) == ["uses"]

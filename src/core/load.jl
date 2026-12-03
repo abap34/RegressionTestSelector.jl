@@ -163,12 +163,10 @@ end
 function extension_of(r::RecordedMethod, names)
     name = extension_of(r.file, names)
     name === nothing || return name
-    root = first(split(r.mod, '.'))
-    for n in names
-        root == n && return String(n)
-    end
-    for n in names, q in r.signature_names
-        first(split(q, '.')) == n && return String(n)
+    for path in (r.mod, (q.path for q in r.signature_names)...)
+        isempty(path) && continue
+        root = String(first(path))
+        root in names && return root
     end
     return nothing
 end

@@ -7,40 +7,40 @@ A definition of the package that is not a method: its kind, its file
 (relative to the package), the module that holds it (the `path` of its
 `Scope`), its name (of a type, or of the module that a `module` header
 opens; empty otherwise), its code as text, for a type in a recording the
-types it named then (`Module.Name`), and, for an `other` definition read
-from the package, the names that its code uses (`uses_of`; empty for one
-read from a recording).
+types it named then, and, for an `other` definition read from the package,
+the names that its code uses (`uses_of`; empty for one read from a
+recording).
 """
 struct Definition
     kind::DefinitionKind
     file::String
-    mod::String
+    mod::ModulePath
     name::Symbol
     text::String
-    qualified::Vector{String}
+    qualified::Vector{QualifiedName}
     uses::Vector{Symbol}
 end
 
-Definition(kind::DefinitionKind, file::String, mod::String, name::Symbol, text::String,
-    qualified::Vector{String}=String[]) = Definition(kind, file, mod, name, text, qualified, Symbol[])
+Definition(kind::DefinitionKind, file::String, mod::ModulePath, name::Symbol, text::String,
+    qualified::Vector{QualifiedName}=QualifiedName[]) = Definition(kind, file, mod, name, text, qualified, Symbol[])
 
 const NO_NAME = Symbol("")
 
 """
     Scope
 
-Where a top-level statement is: its module, when it is known, and the name
-of that module as text.  The name is the full name of the module (`Pkg.Sub`)
+Where a top-level statement is: its module, when it is known, and the path
+of that module.  The path is the full name of the module (`(:Pkg, :Sub)`)
 when the module is known; else the modules that hold the statement inside
-its file (`A.B` inside `module A` and `module B` in it; empty at the top of
-the file).
+its file (`(:A, :B)` inside `module A` and `module B` in it; empty at the
+top of the file).
 """
 struct Scope
     mod::Union{Module,Nothing}
-    path::String
+    path::ModulePath
 end
 
-Scope(mod::Module) = Scope(mod, string(mod))
+Scope(mod::Module) = Scope(mod, fullname(mod))
 
 # The scope inside `module name ... end` in `scope`: the module of that name
 # that the module of `scope` holds, when there is one.
@@ -50,7 +50,7 @@ function inner(scope::Scope, name::Symbol)
         child = getglobal(mod, name)
         child isa Module && parentmodule(child) === mod && return Scope(child)
     end
-    return Scope(nothing, isempty(scope.path) ? String(name) : string(scope.path, '.', name))
+    return Scope(nothing, (scope.path..., name))
 end
 
 """
@@ -338,7 +338,7 @@ those of the module that it names.
 """
 struct PublicName
     file::String
-    mod::String
+    mod::ModulePath
     exported::Bool
     name::Symbol
 end
@@ -426,7 +426,7 @@ is_module_definition(@nospecialize(ex)) = Meta.isexpr(ex, :module, 3) && ex.args
 
 # An `other` definition in `scope`, whose code is `text` and uses `uses`.
 other_definition(file::String, scope::Scope, text::String, uses::Vector{Symbol}) =
-    Definition(OTHER_KIND, file, scope.path, NO_NAME, text, String[], uses)
+    Definition(OTHER_KIND, file, scope.path, NO_NAME, text, QualifiedName[], uses)
 
 # The names that code which is not lowered may use: all of its symbols.
 all_symbols(@nospecialize(ex)) = sort!(collect(symbols!(Set{Symbol}(), ex)))
@@ -483,7 +483,7 @@ function collect_statement!(s::Sources, file::String, scope::Scope, @nospecializ
         # An `if` whose conditions run nothing but compare versions and ask
         # the system or what is defined, of imports and methods: which ones
         # it made is what the names mean in the code of the methods
-        # (`binding_owner`) and the methods that exist.
+        # (`binding_meaning`) and the methods that exist.
         for leaf in leaves
             if is_import(leaf)
                 push!(s.definitions, definition_of(file, scope, leaf))
@@ -883,18 +883,18 @@ function walked_files(dir::AbstractString)
         append!(paths, sort!(found))
     end
     modules = included_modules(dir, paths)
-    return SourceFile[SourceFile(p, Scope(nothing, get(modules, p, ""))) for p in paths]
+    return SourceFile[SourceFile(p, Scope(nothing, get(modules, p, ()))) for p in paths]
 end
 
 # The literal `include`s in `ex`, which is inside the modules `mod` of a file
-# (`A.B`; empty at its top), as the path that each names (relative to the
-# directory of the file) and the modules that hold it.
-function literal_includes!(out::Vector{Pair{String,String}}, @nospecialize(ex), mod::String)
+# (`(:A, :B)`; empty at its top), as the path that each names (relative to
+# the directory of the file) and the modules that hold it.
+function literal_includes!(out::Vector{Pair{String,ModulePath}}, @nospecialize(ex), mod::ModulePath)
     if Meta.isexpr(ex, (:toplevel, :block))
         foreach(a -> literal_includes!(out, a, mod), ex.args)
     elseif is_module_definition(without_doc(ex))
         def = without_doc(ex)::Expr
-        literal_includes!(out, def.args[3], inner(Scope(nothing, mod), def.args[2]::Symbol).path)
+        literal_includes!(out, def.args[3], (mod..., def.args[2]::Symbol))
     elseif is_literal_include(ex)
         push!(out, ex.args[2]::String => mod)
     end
@@ -902,36 +902,35 @@ function literal_includes!(out::Vector{Pair{String,String}}, @nospecialize(ex), 
 end
 
 """
-    included_modules(dir, paths) -> Dict{String,String}
+    included_modules(dir, paths) -> Dict{String,ModulePath}
 
 The modules that include the files `paths` of the package at `dir` (relative
 to it), as far as their literal `include`s say, by the path of each file
 that another one includes.  A file that no other one includes is at the top
-(""), and the file that `include("b.jl")` inside `module A` of a file in `M`
-includes is in `M.A`.  These are the names that a cache file gives the modules
-(`Scope`): the main file `src/P.jl` holds `module P`, and a file that it
-includes there is in `P`.
+(`()`), and the file that `include("b.jl")` inside `module A` of a file in
+`(:M,)` includes is in `(:M, :A)`.  These are the paths that a cache file
+gives the modules (`Scope`): the main file `src/P.jl` holds `module P`, and
+a file that it includes there is in `(:P,)`.
 """
 function included_modules(dir::AbstractString, paths::Vector{String})
     listed = Set(paths)
-    includes = Dict{String,Vector{Pair{String,String}}}()
+    includes = Dict{String,Vector{Pair{String,ModulePath}}}()
     for rel in paths
         code = parsed_file(dir, rel)
         code isa ParseFailure && continue
         includes[rel] = [normpath(joinpath(dirname(rel), file)) => mod
-                         for (file, mod) in literal_includes!(Pair{String,String}[], code, "")]
+                         for (file, mod) in literal_includes!(Pair{String,ModulePath}[], code, ())]
     end
     included = Set(file for found in values(includes) for (file, _) in found)
-    modules = Dict{String,String}(rel => "" for rel in paths if !(rel in included))
+    modules = Dict{String,ModulePath}(rel => () for rel in paths if !(rel in included))
     queue = [rel for rel in paths if haskey(modules, rel)]
     k = 0
     while k < length(queue)
         k += 1
         rel = queue[k]
-        for (file, mod) in get(includes, rel, Pair{String,String}[])
+        for (file, mod) in get(includes, rel, Pair{String,ModulePath}[])
             (file in listed && !haskey(modules, file)) || continue
-            outer = modules[rel]
-            modules[file] = isempty(outer) ? mod : isempty(mod) ? outer : string(outer, '.', mod)
+            modules[file] = (modules[rel]..., mod...)
             push!(queue, file)
         end
     end

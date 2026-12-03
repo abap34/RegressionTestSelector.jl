@@ -5,12 +5,13 @@
     test_item(; noskip=false, body=:(@test f(x) == 1)) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block, body))
     recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip, R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0),
         [1], [0], [0], [1], [:S], R.located_text(test_item().code))
-    function trace_with(r; refs=["P.f"], implicit=["f"], known=true)
+    function trace_with(r; refs=[Q(:P, :f)], implicit=[:f], known=true)
         items = r === nothing ? R.RecordedItem[] : [r]
-        return R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, "P", ["P.T", "P.f"])],
-            signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", ["P.T", "P.f"])],
+        return R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, (:P,), [Q(:P, :T), Q(:P, :f)])],
+            signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", [Q(:P, :T), Q(:P, :f)])],
             snippets=Dict(:S => "x = 1"), items,
-            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], [["P.C"]], [refs for _ in items]),
+            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]],
+                    Union{Nothing,Vector{R.QualifiedName}}[refs for _ in items]),
                 R.Exports() => R.ExportsRecord([implicit for _ in items], BitVector([known for _ in items]))))
     end
     const T = R.Target(RegressionTestSelector)
@@ -19,8 +20,8 @@
     dispatch(; changed=Int[], reached=Int[]) = R.Dispatch() => R.DispatchChanges(
         R.MethodChanges(Set(changed), Pair{String,Method}[]), Dict{String,Vector{Method}}(), Set{Int}(), Set(reached),
         R.TypeReader(NAMES), NAMES)
-    definitions(; touched_methods=Int[], touched_signatures=Int[], types=Set{String}()) = R.Definitions() =>
-        R.DefinitionChanges(R.TypeChanges(), Set{String}(), R.Touched(Set(touched_methods), Set(touched_signatures), types))
+    definitions(; touched_methods=Int[], touched_signatures=Int[], types=Set{R.QualifiedName}()) = R.Definitions() =>
+        R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(), R.Touched(Set(touched_methods), Set(touched_signatures), types))
     exports(names) = R.Exports() => R.ExportChanges(names, false)
     # Why the test item `item`, declared now with `snippets`, runs, given its
     # recording `r` (nothing: none) and what the handlers in `found` found.
@@ -32,9 +33,9 @@
 end
 
 @testitem "the definitions that every test item depends on" setup=[Package] begin
-    ds = [R.Definition(R.OTHER_KIND, "src/a.jl", "", R.NO_NAME, "const C = 1"),
-        R.Definition(R.TYPE_KIND, "src/a.jl", "", :T, "struct T end"),
-        R.Definition(R.OTHER_KIND, "src/b.jl", "M", R.NO_NAME, "include(\"c.jl\")")]
+    ds = [R.Definition(R.OTHER_KIND, "src/a.jl", (), R.NO_NAME, "const C = 1"),
+        R.Definition(R.TYPE_KIND, "src/a.jl", (), :T, "struct T end"),
+        R.Definition(R.OTHER_KIND, "src/b.jl", (:M,), R.NO_NAME, "include(\"c.jl\")")]
     @test R.other_keys(ds) == [("src/a.jl", "const C = 1"), ("src/b.jl", "include(\"c.jl\")")]
 end
 
@@ -51,15 +52,15 @@ end
     @test why(dispatch(reached=[1])) == "its calls may reach an added method"
     @test why(definitions(touched_methods=[1])) == "uses a method that reads a changed type or constant: P.f(::P.T)"
     @test why(definitions(touched_signatures=[1])) == "its calls involve a changed type"
-    @test why(definitions(types=Set(["P.f"]))) == "its code names a name that a changed type or constant reaches"
-    @test why(definitions(types=Set(["P.g"]))) == ""
-    @test why(exports(["f"])) == "its code names a name whose export changed"
+    @test why(definitions(types=Set([Q(:P, :f)]))) == "its code names a name that a changed type or constant reaches"
+    @test why(definitions(types=Set([Q(:P, :g)]))) == ""
+    @test why(exports([:f])) == "its code names a name whose export changed"
     # `x` is a global of its snippet, which no export changes.
-    @test why(exports(["x"])) == ""
+    @test why(exports([:x])) == ""
     # Code that could not be read means every name.
-    unknown = trace_with(recorded(); refs=[R.UNKNOWN_REFS], implicit=String[], known=false)
-    @test why(definitions(types=Set(["P.g"])); trace=unknown) == "its code names a name that a changed type or constant reaches"
-    @test why(exports(["x"]); trace=unknown) == "its code names a name whose export changed"
+    unknown = trace_with(recorded(); refs=nothing, implicit=Symbol[], known=false)
+    @test why(definitions(types=Set([Q(:P, :g)])); trace=unknown) == "its code names a name that a changed type or constant reaches"
+    @test why(exports([:x]); trace=unknown) == "its code names a name whose export changed"
     @test why(; trace=unknown) == ""
     # The first reason is given, in the order of the handlers.
     @test why(dispatch(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"
@@ -122,22 +123,22 @@ end
 end
 
 @testitem "a recorded method of an extension is known by its file, else by the names in its signature" setup=[Package] begin
-    method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, "", signature_names)
+    method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, (), signature_names)
     names = ["PkgMakieExt", "PkgRandomExt"]
-    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl", ["PkgMakieExt.f"]), names) == "PkgMakieExt"
-    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt/a.jl", String[]), names) == "PkgMakieExt"
+    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl", [Q(:PkgMakieExt, :f)]), names) == "PkgMakieExt"
+    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt/a.jl", R.QualifiedName[]), names) == "PkgMakieExt"
     # A file of the package, as the definitions name it.
     @test R.extension_of("ext/PkgRandomExt.jl", names) == "PkgRandomExt"
     @test R.extension_of("ext/PkgRandomExt.txt", names) === nothing
     @test R.extension_of("src/PkgRandomExt.jl", names) === nothing
     # A macro of another package wrote it there, with the file of that package.
     @test R.extension_of(method("kwcall(::NamedTuple, ::typeof(PkgMakieExt.plot), ::Vararg{Any})", "/d/Makie/src/recipes.jl",
-        ["PkgMakieExt.plot"]), names) == "PkgMakieExt"
+        [Q(:PkgMakieExt, :plot)]), names) == "PkgMakieExt"
     # A type of another package whose name ends as the extension's is none of it.
-    @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl", ["Pkg.f"]), names) === nothing
+    @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl", [Q(:Pkg, :f)]), names) === nothing
     # Or by its module: a method whose signature names functions of others alone.
     scalar_rule = R.RecordedMethod("ChainRulesCore.derivatives_given_output(::Any, ::typeof(Pkg.f), ::Number)", "digest",
-        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, "PkgRandomExt", ["Pkg.f"])
+        "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, (:PkgRandomExt,), [Q(:Pkg, :f)])
     @test R.extension_of(scalar_rule, names) == "PkgRandomExt"
 end
 
@@ -153,13 +154,13 @@ end
 
 @testitem "a changed type touches the methods and calls whose signatures name it" setup=[Package, Decisions] begin
     trace = trace_with(recorded())
-    touched = R.touched(trace, Set(["P.T"]))
-    @test touched.methods == Set([1]) && touched.signatures == Set([1]) && touched.names == Set(["P.T"])
+    touched = R.touched(trace, Set([Q(:P, :T)]))
+    @test touched.methods == Set([1]) && touched.signatures == Set([1]) && touched.names == Set([Q(:P, :T)])
     # The method reads the constant `P.C`; no signature names it.
-    touched = R.touched(trace, Set(["P.C"]))
+    touched = R.touched(trace, Set([Q(:P, :C)]))
     @test touched.methods == Set([1]) && isempty(touched.signatures)
     # A name that only ends as a recorded one is another.
-    touched = R.touched(trace, Set(["Q.P.T"]))
+    touched = R.touched(trace, Set([Q(:Q, :P, :T)]))
     @test isempty(touched.methods) && isempty(touched.signatures)
-    @test R.touched(trace, Set{String}()).names == Set{String}()
+    @test R.touched(trace, Set{R.QualifiedName}()).names == Set{R.QualifiedName}()
 end

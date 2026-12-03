@@ -1,7 +1,7 @@
 @testsnippet Definitions begin
     # The definitions of `code`, as the file `f.jl` at the top of a package
     # whose module is a new one, where the macros and functions of `Base` are.
-    definitions(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ""), Meta.parseall(code))
+    definitions(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ()), Meta.parseall(code))
     kinds(code::String) = [(d.kind, d.text) for d in definitions(code).definitions]
 end
 
@@ -68,7 +68,7 @@ end
         signature_type() = Int
         function declared end
     end)
-    definitions(code) = R.collect!(R.Sources(), "f.jl", R.Scope(pkg, ""), Meta.parseall(code)).definitions
+    definitions(code) = R.collect!(R.Sources(), "f.jl", R.Scope(pkg, ()), Meta.parseall(code)).definitions
     # The forms that lowering gives a method, also with a macro of `Base`: no
     # definition.  A function that a statement declares is one of the loaded
     # package.
@@ -108,11 +108,11 @@ end
     @test pkg.EXPANSIONS[] == 0
     # Assumed (`ASSUME_MACROS`), a macro of the package is expanded, and a
     # statement whose expansion defines only methods is no definition.
-    assumed(code) = R.collect!(R.Sources(; macros=true), "f.jl", R.Scope(pkg, ""), Meta.parseall(code)).definitions
+    assumed(code) = R.collect!(R.Sources(; macros=true), "f.jl", R.Scope(pkg, ()), Meta.parseall(code)).definitions
     @test isempty(assumed("@pass g(x) = x")) && isempty(assumed("@twice h"))
     @test [d.kind for d in assumed("@pass const c = 1")] == [R.OTHER_KIND]
     # A statement whose module is not known is classified as it is written.
-    unknown(code) = R.collect!(R.Sources(), "f.jl", R.Scope(nothing, ""), Meta.parseall(code)).definitions
+    unknown(code) = R.collect!(R.Sources(), "f.jl", R.Scope(nothing, ()), Meta.parseall(code)).definitions
     @test isempty(unknown("f(x) = 1")) && isempty(unknown("@inline f(x) = 1"))
     @test [d.kind for d in unknown("@pass g(x) = x")] == [R.OTHER_KIND]
     # A global that the package does not bind as a function is not declared by a method definition.
@@ -131,7 +131,7 @@ end
     # `declared` is a function of `Inner`, not of `Pkg`: declaring it is a method definition only in `Inner`.
     s = collected("module Inner\nfunction declared end\nconst C = 1\nend")
     @test [(d.mod, d.name, d.text) for d in s.definitions] ==
-          [(string(pkg), :Inner, "module Inner"), (string(inner_module), R.NO_NAME, "const C = 1")]
+          [(fullname(pkg), :Inner, "module Inner"), (fullname(inner_module), R.NO_NAME, "const C = 1")]
     @test [d.kind for d in collected("function declared end").definitions] == [R.OTHER_KIND]
     # A docstring of the module is left out, and its statements are read one by one.
     documented = collected("\"doc\"\nmodule Inner\nconst C = 1\nend")
@@ -200,9 +200,9 @@ end
         end
         """)
     @test [(d.kind, d.mod, d.text) for d in s.definitions if d.kind != R.TYPE_KIND] == [
-        (R.OTHER_KIND, "", "module A"), (R.EXPORT_KIND, "A", "export T"), (R.OTHER_KIND, "A", "module B"),
-        (R.OTHER_KIND, "A.B", "const C = 1"), (R.OTHER_KIND, "", "baremodule D")]
-    @test [(d.mod, d.name) for d in s.definitions if d.kind == R.TYPE_KIND] == [("", :T), ("A", :T)]
+        (R.OTHER_KIND, (), "module A"), (R.EXPORT_KIND, (:A,), "export T"), (R.OTHER_KIND, (:A,), "module B"),
+        (R.OTHER_KIND, (:A, :B), "const C = 1"), (R.OTHER_KIND, (), "baremodule D")]
+    @test [(d.mod, d.name) for d in s.definitions if d.kind == R.TYPE_KIND] == [((), :T), ((:A,), :T)]
     # The header of a module names it.
     @test [d.name for d in s.definitions if R.is_module_header(d)] == [:A, :B, :D]
 end
@@ -257,12 +257,12 @@ end
 @testitem "export and public are kept apart, by module" setup=[Package, Definitions] begin
     names(code) = R.public_names(definitions(code).definitions)
     @test names("export a, b\npublic c") ==
-          Set([R.PublicName("f.jl", "", true, :a), R.PublicName("f.jl", "", true, :b), R.PublicName("f.jl", "", false, :c)])
+          Set([R.PublicName("f.jl", (), true, :a), R.PublicName("f.jl", (), true, :b), R.PublicName("f.jl", (), false, :c)])
     @test names("export a") != names("public a")
-    @test names("module A\nexport a\nend") == Set([R.PublicName("f.jl", "A", true, :a)])
+    @test names("module A\nexport a\nend") == Set([R.PublicName("f.jl", (:A,), true, :a)])
     @test names("export a\nexport b") == names("export b, a")
     # `export @m` names a macro.
-    @test R.PublicName("f.jl", "", true, Symbol("@m")) in names("export @m")
+    @test R.PublicName("f.jl", (), true, Symbol("@m")) in names("export @m")
 end
 
 @testitem "the names that top-level code and the code that methods build use" setup=[Package, Definitions] begin
@@ -307,7 +307,7 @@ end
     @test all(f -> f.scope.mod === RegressionTestSelector, files)
     s = R.package_sources(t)
     # A statement inside `module Tag` of an included file is in that module.
-    @test any(d -> d.file == joinpath("src", "core", "trace.jl") && d.mod == "RegressionTestSelector.Tag", s.definitions)
+    @test any(d -> d.file == joinpath("src", "core", "trace.jl") && d.mod == (:RegressionTestSelector, :Tag), s.definitions)
     # A method of the package is no definition, nor is a macro.
     @test !any(d -> startswith(d.text, "function run_item"), s.definitions)
     @test !any(d -> startswith(d.text, "macro testitem"), s.definitions)
@@ -385,9 +385,9 @@ end
         # files that it includes, also from an included file, are in `P` or in
         # the module inside it.  A file that nothing includes is at the top.
         @test Dict(f.path => f.scope.path for f in R.walked_files(dir)) ==
-              Dict("src/P.jl" => "", "src/types.jl" => "P", "src/more.jl" => "P", "src/sub/s.jl" => "P.Sub",
-                  "src/loose.jl" => "", "ext/E.jl" => "", "ext/e/x.jl" => "E")
+              Dict("src/P.jl" => (), "src/types.jl" => (:P,), "src/more.jl" => (:P,), "src/sub/s.jl" => (:P, :Sub),
+                  "src/loose.jl" => (), "ext/E.jl" => (), "ext/e/x.jl" => (:E,))
         types = Dict(d.name => d.mod for d in R.sources_of(dir, R.walked_files(dir)).definitions if d.kind == R.TYPE_KIND)
-        @test types == Dict(:T => "P", :M => "P", :U => "P.Sub", :L => "", :X => "E")
+        @test types == Dict(:T => (:P,), :M => (:P,), :U => (:P, :Sub), :L => (), :X => (:E,))
     end
 end

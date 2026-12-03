@@ -9,17 +9,28 @@
     end
     @test R.read_ids(R.ids([3, 1, 2])) == [3, 1, 2]
     @test R.read_ids(R.ids(Int[])) == Int[]
+    # Qualified names, whose parts may hold spaces and backslashes.
+    item_module = Symbol("@testitem a b")
+    for q in (Q(:P, :T), Q(:x), R.QualifiedName((:Main, item_module), :S), Q(:P, Symbol("a\\sb")))
+        @test R.read_name_list(R.name_list(q)) == q
+    end
+    names = [Q(:P, :Inner, :T), R.QualifiedName((:Main, item_module), Symbol("x y"))]
+    @test R.read_names_field(R.names_field(names)) == names
+    @test isempty(R.read_names_field(R.names_field(R.QualifiedName[])))
+    @test R.read_path_field(R.path_field((:Main, item_module))) == (:Main, item_module)
+    @test R.read_path_field(R.path_field(())) == ()
 end
 
 @testitem "a recording reads back as it was written" setup=[Package] begin
-    definitions = [R.Definition(R.TYPE_KIND, "src/a.jl", "A.B", :T, "struct T\n    a::Int\nend", ["Pkg.A.B.T"]),
-        R.Definition(R.OTHER_KIND, "src/a b.jl", "", R.NO_NAME, "const C = \"tab\\there\"", String[]),
-        R.Definition(R.EXPORT_KIND, "src/a.jl", "A", R.NO_NAME, "export T", String[])]
-    bindings = [R.Binding("Pkg", :sqrt, "Base"), R.Binding("Pkg.A", :x, R.UNDEFINED_BINDING)]
-    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, "Pkg.Inner", ["Pkg.T", "Pkg.f"]),
+    definitions = [R.Definition(R.TYPE_KIND, "src/a.jl", (:A, :B), :T, "struct T\n    a::Int\nend", [Q(:Pkg, :A, :B, :T)]),
+        R.Definition(R.OTHER_KIND, "src/a b.jl", (), R.NO_NAME, "const C = \"tab\\there\""),
+        R.Definition(R.EXPORT_KIND, "src/a.jl", (:A,), R.NO_NAME, "export T"),
+        R.Definition(R.OTHER_KIND, "src/a.jl", (:A,), :B, "module B")]
+    bindings = [R.Binding((:Pkg,), :sqrt, Q(:Base, :sqrt)), R.Binding((:Pkg, :A), :x, R.AMBIGUOUS_BINDING)]
+    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, (:Pkg, :Inner), [Q(:Pkg, :T), Q(:Pkg, :f)]),
         R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10),
-        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, "Pkg", String[], true)]
-    signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}", ["Pkg.T", "Pkg.f"]),
+        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, (:Pkg,), R.QualifiedName[], true)]
+    signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}", [Q(:Pkg, :T), Q(:Pkg, :f)]),
         R.RecordedSignature(R.CONSTRUCTOR, "Type{Pkg.T}", "Tuple{Type{Pkg.T}, Int64}")]
     items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
             [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true"),
@@ -31,12 +42,14 @@ end
         R.Dependency(Base.PkgId(Base.UUID("00000000-0000-0000-0000-000000000001"), "Local\tPkg"), "0.1.0",
             R.FILES_CODE * "ab12", R.LOADED_BY_ITEMS)])
     kept = (R.Environment() => environment, R.Bindings() => bindings,
-        R.Definitions() => R.DefinitionsRecord(definitions, [["Pkg.C", "Pkg.T"], [R.UNKNOWN_REFS], String[]],
-            [["Pkg.T", "Pkg.f"], String[]]),
+        R.Definitions() => R.DefinitionsRecord(definitions,
+            Union{Nothing,Vector{R.QualifiedName}}[[Q(:Pkg, :C), Q(:Pkg, :T)], nothing, R.QualifiedName[]],
+            Union{Nothing,Vector{R.QualifiedName}}[[Q(:Pkg, :T), Q(:Pkg, :f)], nothing]),
         R.LoadTime() => R.LoadRecord([2], [1], ["Extra Pkg", "Other"]),
         R.Macros() => ["f", "g", "@m"],
-        R.Exports() => R.ExportsRecord([["f", "a b"], String[]], BitVector([true, false])),
-        R.Reflection() => [[R.Query(R.MODULE_NAMES, "names"), R.Query(R.SOME_METHODS, "Base.which", "jl_gf_invoke_lookup")],
+        R.Exports() => R.ExportsRecord([[:f, Symbol("a b")], Symbol[]], BitVector([true, false])),
+        R.Reflection() => [[R.Query(R.MODULE_NAMES, Q(:Base, :names)), R.Query(R.MODULE_NAMES, nothing),
+                R.Query(R.SOME_METHODS, Q(:Base, :which), :jl_gf_invoke_lookup)],
             R.Query[]])
     t = R.Trace(; assume=(R.ASSUME_WORKLOADS,), methods, signatures, snippets=Dict(:Setup => "const X = 1", :More => "y = 2"),
         items, extensions=["PkgExt" => "abc", "Other Ext" => "def"], timing=["preparing" => 0.5, "finishing" => 0.125],
@@ -69,7 +82,7 @@ end
         @test (l.methods, l.calls, l.dependents) == ([2], [1], ["Extra Pkg", "Other"])
         @test R.recorded(back, R.Macros()) == ["f", "g", "@m"]
         x = R.recorded(back, R.Exports())
-        @test x.implicit == [["f", "a b"], String[]] && x.known == BitVector([true, false])
+        @test x.implicit == [[:f, Symbol("a b")], Symbol[]] && x.known == BitVector([true, false])
         @test R.recorded(back, R.Reflection()) == last(kept[7])
         # The handlers that keep nothing.
         @test R.recorded(back, R.Dispatch()) === nothing && R.recorded(back, R.ItemState()) === nothing

@@ -35,6 +35,9 @@ include("core/env.jl")
 include("core/items.jl")
 include("core/run.jl")
 
+# Globals by the path of their module and their name.
+include("core/qualified.jl")
+
 # What a test item asks of the method tables and the names of modules
 # (`Query`), which the recording finds, and the special handler `Reflection` follows.
 include("core/special/queries.jl")

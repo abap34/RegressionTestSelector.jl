@@ -14,14 +14,14 @@ What the code of each recorded test item finds through `using`
 (`CodeNames`), by index, and whether its code could be read at all.
 """
 struct ExportsRecord
-    implicit::Vector{Vector{String}}
+    implicit::Vector{Vector{Symbol}}
     known::BitVector
 end
 
-record(::Exports, run) = ExportsRecord([n.implicit for n in run.meanings], BitVector([!unknown_code(n.refs) for n in run.meanings]))
+record(::Exports, run) = ExportsRecord([n.implicit for n in run.meanings], BitVector([n.refs !== nothing for n in run.meanings]))
 
 """
-    changed_exports(trace, now) -> Vector{String}
+    changed_exports(trace, now) -> Vector{Symbol}
 
 The names whose declarations as public differ from the recording's: a
 module exports a name that it did not, no longer exports it, or makes an
@@ -29,12 +29,12 @@ exported name only `public`.  Each module counts on its own: a submodule that
 exports the name too does not hide that the parent no longer does.
 """
 changed_exports(trace::Trace, now::Vector{Definition}) =
-    sort!(unique!([String(p.name) for p in symdiff(public_names(recorded_definitions(trace)), public_names(now))]))
+    sort!(unique!([p.name for p in symdiff(public_names(recorded_definitions(trace)), public_names(now))]))
 
 # Whether one of `names`, of a module of the package, is a type alias (`const
 # V = Vector{Float64}`), or no longer exists, which `show` may print a type by.
-function exports_alias(t::Target, names::Vector{String})
-    for name in Symbol.(names), m in own_modules(t)
+function exports_alias(t::Target, names::Vector{Symbol})
+    for name in names, m in own_modules(t)
         isdefinedglobal(m, name) || continue
         isconst(m, name) || continue
         v = getglobal(m, name)
@@ -42,7 +42,7 @@ function exports_alias(t::Target, names::Vector{String})
         v isa Union{DataType,UnionAll} && nameof(v) === name && continue
         return true
     end
-    return any(name -> !any(m -> isdefinedglobal(m, Symbol(name)), own_modules(t)), names)
+    return any(name -> !any(m -> isdefinedglobal(m, name), own_modules(t)), names)
 end
 
 # -------------------------------------------------------------------- the changes
@@ -54,7 +54,7 @@ The names whose export changed (`changed_exports`), and whether one of them
 is a type alias, which `show` may print a type by (`exports_alias`).
 """
 struct ExportChanges
-    exported::Vector{String}
+    exported::Vector{Symbol}
     alias::Bool
 end
 
@@ -70,10 +70,11 @@ function reason(::Exports, c::ExportChanges, trace::Trace, k::Int)
     return "its code names a name whose export changed"
 end
 
-shown(::Exports, c::ExportChanges, ::Trace) = [Shown("exports", ShownRow[row(name, "its export changed") for name in c.exported])]
+shown(::Exports, c::ExportChanges, ::Trace) =
+    [Shown("exports", ShownRow[row(String(name), "its export changed") for name in c.exported])]
 
 function item_rows(::Exports, c::ExportChanges, trace::Trace, k::Int)
-    found = String[n for n in (recorded(trace, Exports())::ExportsRecord).implicit[k] if n in c.exported]
+    found = Symbol[n for n in (recorded(trace, Exports())::ExportsRecord).implicit[k] if n in c.exported]
     return isempty(found) ? ShownRow[] : [row(string("names ", join(found, ", ")), "whose export changed")]
 end
 
@@ -92,9 +93,9 @@ function rows(::Exports, e::ExportsRecord)
 end
 
 function from_rows(::Exports, rows::Vector{Vector{String}}, trace)
-    e = ExportsRecord([String[] for _ in trace.items], trues(length(trace.items)))
+    e = ExportsRecord([Symbol[] for _ in trace.items], trues(length(trace.items)))
     for f in rows
-        f[1] == IMPLICIT_ROW && (e.implicit[parse(Int, f[2])] = read_list_field(f[3]))
+        f[1] == IMPLICIT_ROW && (e.implicit[parse(Int, f[2])] = Symbol.(read_list_field(f[3])))
         f[1] == UNKNOWN_ROW && (e.known[parse(Int, f[2])] = false)
     end
     return e
