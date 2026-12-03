@@ -41,7 +41,9 @@ end
 end
 
 @testitem "the code of a test file besides its declarations" setup=[Package] begin
-    @test R.test_code("""
+    # The code of a file whose `include`s are all of files of declarations only.
+    code(text) = R.test_code(text, Returns(true))
+    @test code("""
         @testsnippet S begin
             x = 1
         end
@@ -54,19 +56,21 @@ end
         end
         include("other.jl")
         """) == ""
-    @test R.test_code("using RegressionTestSelector, P\ninclude(\"a.jl\")\n") == "using RegressionTestSelector, P"
-    with_code = R.test_code("using P\nconst N = 3\n@testitem \"a\" begin\nend\n")
+    @test code("using RegressionTestSelector, P\ninclude(\"a.jl\")\n") == "using RegressionTestSelector, P"
+    with_code = code("using P\nconst N = 3\n@testitem \"a\" begin\nend\n")
     @test with_code == "using P\nconst N = 3"
     # Line numbers and comments do not count; code does.
-    @test R.test_code("using P\n\n# a comment\nconst N = 3\n") == with_code
-    @test R.test_code("using P\nconst N = 4\n") != with_code
+    @test code("using P\n\n# a comment\nconst N = 3\n") == with_code
+    @test code("using P\nconst N = 4\n") != with_code
     # An `include` that computes its file is code.
-    @test R.test_code("include(joinpath(@__DIR__, \"a.jl\"))") != ""
-    @test R.test_code("for f in readdir()\n    include(f)\nend") != ""
+    @test code("include(joinpath(@__DIR__, \"a.jl\"))") != ""
+    @test code("for f in readdir()\n    include(f)\nend") != ""
+    # An `include` of a file that holds more than declarations is code.
+    @test R.test_code("include(\"a.jl\")\ninclude(\"b.jl\")\n", ==("a.jl")) == "include(\"b.jl\")"
     # A file that does not parse is its text.
-    @test R.test_code("f(x = \n") == "f(x = \n"
+    @test code("f(x = \n") == "f(x = \n"
     # Data that a test item reads from a `.jl` file is code.
-    @test R.test_code("1, 2, 3") != ""
+    @test code("1, 2, 3") != ""
 end
 
 @testitem "the files of a package, as paths relative to it" setup=[Package, Tree] begin
@@ -103,14 +107,49 @@ end
               ["src/table.csv", "test/runtests.jl", "test/sides.txt"]
         # A test file is known by its code besides its declarations.
         before = files["test/runtests.jl"]
+        # A new file of test items, and its `include`, are not.
         write(joinpath(dir, "test", "runtests.jl"), "using P\n\ninclude(\"items.jl\")\ninclude(\"more.jl\")\n")
         write(joinpath(dir, "test", "items.jl"), "@testitem \"a\" begin\n    @test true\nend\n")
+        write(joinpath(dir, "test", "more.jl"), "@testitem \"b\" begin\nend\n")
         now = R.unfollowed_files(dir)
         @test now["test/runtests.jl"] == before
-        @test !haskey(now, "test/items.jl")
+        @test !haskey(now, "test/items.jl") && !haskey(now, "test/more.jl")
         @test R.changed_file(files, now) === nothing
         write(joinpath(dir, "test", "sides.txt"), "3.0")
         @test R.changed_file(files, R.unfollowed_files(dir)) == "test/sides.txt"
+    end
+end
+
+@testitem "the test files that hold only declarations" setup=[Package] begin
+    texts = Dict(
+        "test/runtests.jl" => "using P\ninclude(\"items.jl\")\ninclude(\"helpers.jl\")\n",
+        "test/items.jl" => "@testitem \"a\" begin\nend\ninclude(\"sub/more.jl\")\n",
+        "test/sub/more.jl" => "@testsnippet S begin\n    x = 1\nend\n",
+        "test/helpers.jl" => "helper() = 1\n",
+        # Files that include each other, or a file that is not there.
+        "test/a.jl" => "include(\"b.jl\")\n", "test/b.jl" => "include(\"a.jl\")\n",
+        "test/lost.jl" => "include(\"nowhere.jl\")\n",
+        "test/broken.jl" => "f(x = \n")
+    @test R.declarations_only(texts) == Set(["test/items.jl", "test/sub/more.jl"])
+    @test R.included_file("test/sub/more.jl", "../helpers.jl") == "test/helpers.jl"
+end
+
+@testitem "an include of a file of helpers is compared, also when it is removed" setup=[Package, Tree] begin
+    mktempdir() do dir
+        write_files(dir, ["src/P.jl" => "module P end", "Project.toml" => "name = \"P\"",
+            "test/runtests.jl" => "using RegressionTestSelector, P\ninclude(\"helpers.jl\")\ninclude(\"items.jl\")\n",
+            "test/helpers.jl" => "helper() = 1\n", "test/other.jl" => "helper() = 2\n",
+            "test/items.jl" => "@testitem \"a\" begin\n    @test Main.helper() == 1\nend\n"])
+        files = R.unfollowed_files(dir)
+        runtests(includes...) = write(joinpath(dir, "test", "runtests.jl"),
+            join(["using RegressionTestSelector, P"; ["include($(repr(f)))" for f in includes]], '\n'))
+        runtests("items.jl")
+        @test R.changed_file(files, R.unfollowed_files(dir)) == "test/runtests.jl"
+        # The other file of helpers in its place.
+        runtests("other.jl", "items.jl")
+        @test R.changed_file(files, R.unfollowed_files(dir)) == "test/runtests.jl"
+        runtests("helpers.jl", "items.jl")
+        @test R.changed_file(files, R.unfollowed_files(dir)) === nothing
     end
 end
 

@@ -76,26 +76,69 @@ const SELECTOR_MODULES = (nameof(@__MODULE__),)
 is_literal_include(@nospecialize(ex)) =
     Meta.isexpr(ex, :call, 2) && ex.args[1] === :include && ex.args[2] isa String
 
-"""
-    test_code(text) -> String
-
-The code of a test file that the test process does not follow: the file
-without its declarations of test items and snippets and without its
-`include("...")`s, as code without line numbers; empty when nothing is left.
-A file that does not parse is its text.
-"""
-function test_code(text::String)
+# The top-level expressions of the code `text`, or nothing when it does not parse.
+function top_level(text::String)
     parsed = try
         Meta.parseall(text)
     catch
-        return text
+        return nothing
     end
-    Meta.isexpr(parsed, :toplevel) || return text
-    kept = Any[ex for ex in parsed.args
+    return Meta.isexpr(parsed, :toplevel) ? parsed.args : nothing
+end
+
+# The file that the test file `rel` includes with `include(path)`, relative to the package.
+included_file(rel::AbstractString, path::AbstractString) = normpath(joinpath(dirname(rel), path))
+
+"""
+    test_code(text, dropped) -> String
+
+The code of a test file that the test process does not follow: the file
+without its declarations of test items and snippets and without the
+`include(path)`s for whose `path` `dropped` is true, as code without line
+numbers; empty when nothing is left.  A file that does not parse is its text.
+"""
+function test_code(text::String, dropped)
+    exprs = top_level(text)
+    exprs === nothing && return text
+    kept = Any[ex for ex in exprs
                if !(ex isa LineNumberNode || is_macro_call(ex, DECLARATION_MACROS, SELECTOR_MODULES) ||
-                    is_literal_include(ex))]
+                    (is_literal_include(ex) && dropped(ex.args[2]::String)))]
     any(ex -> Meta.isexpr(ex, (:error, :incomplete)), kept) && return text
     return join(map(expr_text, kept), '\n')
+end
+
+"""
+    declarations_only(texts) -> Set{String}
+
+The test files of `texts` (their text by their path relative to the
+package) that hold nothing but declarations of test items and snippets,
+which the test process follows, and `include`s of such files: the least set
+`S` with `F ∈ S` whenever `F` without its declarations and its `include`s
+is empty and every file that `F` includes (`included_file`) is in `S`.  An
+`include` of such a file is not compared, so that a new file of test items
+does not run every test item; an `include` of any other file is (a file
+that includes itself, through others or not, and a file that is not among
+`texts`, are not in `S`).
+"""
+function declarations_only(texts::AbstractDict{String,String})
+    code = Dict(rel => test_code(text, Returns(true)) for (rel, text) in texts)
+    includes = Dict{String,Vector{String}}()
+    for (rel, text) in texts
+        exprs = top_level(text)
+        includes[rel] = exprs === nothing ? String[] :
+                        [included_file(rel, ex.args[2]::String) for ex in exprs if is_literal_include(ex)]
+    end
+    only = Set{String}()
+    grew = true
+    while grew
+        grew = false
+        for rel in keys(texts)
+            (rel in only || !isempty(code[rel]) || !all(in(only), includes[rel])) && continue
+            push!(only, rel)
+            grew = true
+        end
+    end
+    return only
 end
 
 digest(bytes) = bytes2hex(sha256(bytes))
@@ -130,19 +173,23 @@ end
     unfollowed_files(dir; ignore=IgnoredPaths(), exclude=String[]) -> Dict{String,String}
 
 The files of the package at `dir` that the test process does not follow
-(`followed_file`, `test_code`), by their path relative to `dir`, with the
-digest of their content.  Files that `ignore` matches, the directories
-`exclude` (relative to `dir`) and the directory of git are left out.
+(`followed_file`, `test_code`, `declarations_only`), by their path relative
+to `dir`, with the digest of their content.  Files that `ignore` matches,
+the directories `exclude` (relative to `dir`) and the directory of git are
+left out.
 """
 function unfollowed_files(dir::AbstractString; ignore::IgnoredPaths=IgnoredPaths(), exclude=String[])
     out = Dict{String,String}()
-    for rel in package_files(dir; exclude)
-        (followed_file(rel) || ignored(rel, ignore)) && continue
+    rels = String[rel for rel in package_files(dir; exclude) if !(followed_file(rel) || ignored(rel, ignore))]
+    texts = Dict(rel => read(joinpath(dir, rel), String) for rel in rels
+                 if is_test_code(rel) && !islink(joinpath(dir, rel)))
+    only = declarations_only(texts)
+    for rel in rels
         path = joinpath(dir, rel)
         if islink(path)
             out[rel] = digest(readlink(path))
         elseif is_test_code(rel)
-            code = test_code(read(path, String))
+            code = test_code(texts[rel], path -> included_file(rel, path) in only)
             isempty(code) || (out[rel] = digest(code))
         else
             out[rel] = digest(read(path))
