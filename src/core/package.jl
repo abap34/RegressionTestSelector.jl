@@ -24,7 +24,7 @@ function Target(root::Module)
     dir = Base.pkgdir(root)
     dir === nothing && error("$root is not the module of a package")
     dir = realpath(dir)
-    project = Base.parsed_toml(joinpath(dir, "Project.toml"))
+    project = project_toml(dir)
     deps = get(project, "deps", Dict{String,Any}())::Dict{String,Any}
     return Target(root, dir, Set{Base.UUID}(Base.UUID(u::String) for u in values(deps)), IdDict{Module,Bool}(),
         IdDict{Module,Bool}(), IdDict{Method,Bool}(), IdDict{Any,Bool}(), IdDict{Method,Union{Nothing,Query}}(), Module[])
@@ -43,23 +43,6 @@ function memo!(f::F, cache::AbstractDict{K,V}, @nospecialize(key)) where {F,K,V}
     value === nothing || return value::V
     return cache[key] = f(key)
 end
-
-# The directories whose files hold code of the package: the file of its
-# module is under `src/`, and an extension is a module of its own, whose file
-# is under `ext/`.
-const SOURCE_DIRECTORY = "src"
-const EXTENSION_DIRECTORY = "ext"
-const PACKAGE_DIRECTORIES = (SOURCE_DIRECTORY, EXTENSION_DIRECTORY)
-
-# Whether the path `file` is under the directory `dir`.
-function inside(file::AbstractString, dir::AbstractString)
-    f, d = splitpath(file), splitpath(dir)
-    return length(f) > length(d) && f[1:length(d)] == d
-end
-
-# `file` relative to `dir` when it is inside it; else `file` itself.
-relative_to(file::AbstractString, dir::AbstractString) =
-    !isempty(dir) && inside(file, dir) ? relpath(file, dir) : String(file)
 
 """
     own_module(t, mod) -> Bool
@@ -135,7 +118,7 @@ The names of the extensions of the package (`[extensions]` of its
 loaded now.
 """
 function extension_names(t::Target)
-    project = Base.parsed_toml(joinpath(t.dir, "Project.toml"))
+    project = project_toml(t.dir)
     extensions = get(project, "extensions", Dict{String,Any}())::Dict{String,Any}
     return sort!(collect(keys(extensions)))
 end

@@ -1,4 +1,4 @@
-@noskip @testitem "a job of CI records, selects, and records again when a file that it does not follow changes" setup=[Package, Processes] begin
+@noskip @testitem "a job of CI records, selects, and records again when a file that it does not follow changes" setup=[Package, Processes, Command] begin
     mktempdir() do dir
         pkg = joinpath(dir, "Shapes")
         cp(joinpath(ROOT, "test", "fixtures", "Shapes"), pkg)
@@ -12,7 +12,7 @@
         function job(options...; github=())
             rm(output; force=true)
             cmd = `$(Base.julia_cmd()) --startup-file=no --project=$app -m RegressionTestSelectorCLI ci $pkg $options`
-            r = run_julia(cmd, R.GITHUB_OUTPUT => output, "JULIA_LOAD_PATH" => load_path,
+            r = run_julia(cmd, CLI.GITHUB_OUTPUT => output, "JULIA_LOAD_PATH" => load_path,
                 "JULIA_PKG_OFFLINE" => "true", github...)
             return (; r.ok, r.output, outputs=isfile(output) ? read(output, String) : "")
         end
@@ -51,13 +51,13 @@
 
         # A push to another branch than the default one selects; a push to the
         # default branch and a scheduled run record.
-        push(branch) = (R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.PUSH_EVENT], R.GITHUB_REF => R.BRANCH_REF * branch)
+        push(branch) = (CLI.GITHUB_EVENT_NAME => CLI.EVENT_VALUES[CLI.PUSH_EVENT], CLI.GITHUB_REF => CLI.BRANCH_REF * branch)
         branch = job("--default-branch=main"; github=push("feature"))
         @test branch.ok && branch.outputs == outputs(:skipped, false, true)
         default = job("--default-branch=main"; github=push("main"))
         @test default.ok && default.outputs == outputs(:recorded, true, true)
         @test occursin("a push to the default branch records", default.output)
-        scheduled = job("--default-branch="; github=(R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.SCHEDULE_EVENT],))
+        scheduled = job("--default-branch="; github=(CLI.GITHUB_EVENT_NAME => CLI.EVENT_VALUES[CLI.SCHEDULE_EVENT],))
         @test scheduled.ok && scheduled.outputs == outputs(:recorded, true, true)
         @test occursin("a scheduled run records", scheduled.output)
 

@@ -13,11 +13,11 @@ without installing the app.  The GitHub Action of the repository
 module RegressionTestSelectorCLI
 
 using ArgParse: ArgParse, ArgParseError, ArgParseSettings, add_arg_table!, parse_args
-using RegressionTestSelector: ASSUME_VALUES, Assumption, BRANCH_REF, EnvVars, FILES_FILE, FLOWS_FILE, GitHubVars,
-    IgnoredPaths, MODE_RECORD, MODE_SELECT, PUSH_EVENT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN,
-    REPORT_SCOPE, SCHEDULE_EVENT, TRACE_FILE, TRACE_VERSION, assumptions_text, changed_file, env_pairs,
-    flow_text, ignored, parse_assumptions, read_digests, read_flows, read_github, recording_file, sha256,
-    trace_assumptions, trace_item_count, trace_version, unfield, unfollowed_files, write_digests
+using RegressionTestSelector: ASSUME_VALUES, Assumption, EnvVars, FILES_FILE, FLOWS_FILE, IgnoredPaths,
+    MODE_RECORD, MODE_SELECT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN, REPORT_SCOPE, TRACE_FILE,
+    TRACE_VERSION, assumptions_text, changed_file, enum_of, env_pairs, flow_text, ignored, parse_assumptions,
+    read_digests, read_flows, recording_file, sha256, trace_assumptions, trace_item_count, trace_version, unfield,
+    unfollowed_files, write_digests
 
 # The name of the app, and its commands, arguments and options as they are
 # written on the command line.
@@ -42,6 +42,74 @@ const HELP_HINT = "See `$APP --help` and `$APP <command> --help`."
 
 # Where `parse_args` puts the value of an option: under its name without the dashes.
 value_key(option::String) = String(lstrip(option, '-'))
+
+# The names of the variables of `GitHubVars`, which GitHub Actions sets for
+# every step.
+const GITHUB_ACTIONS = "GITHUB_ACTIONS"
+const GITHUB_EVENT_NAME = "GITHUB_EVENT_NAME"
+const GITHUB_REF = "GITHUB_REF"
+const GITHUB_JOB = "GITHUB_JOB"
+const GITHUB_OUTPUT = "GITHUB_OUTPUT"
+const GITHUB_STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
+
+# The value of `GITHUB_ACTIONS` in GitHub Actions.
+const GITHUB_ACTIONS_ON = "true"
+
+"""
+    GitHubEvent
+
+The event that started a workflow of GitHub Actions (`GITHUB_EVENT_NAME`), as
+far as a job tells them apart: a push (`PUSH_EVENT`), a scheduled run
+(`SCHEDULE_EVENT`), or another one (`OTHER_EVENT`, also outside GitHub
+Actions).
+"""
+@enum GitHubEvent OTHER_EVENT PUSH_EVENT SCHEDULE_EVENT
+
+# The value of `GITHUB_EVENT_NAME` for each event but `OTHER_EVENT`.
+const EVENT_VALUES = Dict(PUSH_EVENT => "push", SCHEDULE_EVENT => "schedule")
+
+# The start of `GITHUB_REF` for a branch: `refs/heads/main`.
+const BRANCH_REF = "refs/heads/"
+
+"""
+    GitHubVars
+
+What GitHub Actions tells a step in its environment, which a job reads
+(`test_job`):
+
+- `actions`: whether the step runs in GitHub Actions (`GITHUB_ACTIONS` is
+  `GITHUB_ACTIONS_ON`), where a line `::warning::<message>` of the output
+  shows as a warning of the run.
+- `event`: the event that started the workflow (`GITHUB_EVENT_NAME`, see
+  `GitHubEvent`).
+- `ref`: the branch or tag of the run, as `refs/heads/main` (`GITHUB_REF`).
+- `job`: the id of the job in its workflow (`GITHUB_JOB`), or "".
+- `output`: the file of what the step hands to the steps after it
+  (`GITHUB_OUTPUT`), or "".
+- `step_summary`: the file of what the page of the run shows
+  (`GITHUB_STEP_SUMMARY`), or "".
+"""
+@kwdef struct GitHubVars
+    actions::Bool = false
+    event::GitHubEvent = OTHER_EVENT
+    ref::String = ""
+    job::String = ""
+    output::String = ""
+    step_summary::String = ""
+end
+
+"""
+    read_github(env) -> GitHubVars
+
+What GitHub Actions tells a step in the environment variables `env` (`ENV`,
+or a dictionary of them).  Outside GitHub Actions, none is set.
+"""
+function read_github(env::AbstractDict)
+    event = something(enum_of(EVENT_VALUES, get(env, GITHUB_EVENT_NAME, "")), OTHER_EVENT)
+    return GitHubVars(; actions=get(env, GITHUB_ACTIONS, "") == GITHUB_ACTIONS_ON, event,
+        ref=get(env, GITHUB_REF, ""), job=get(env, GITHUB_JOB, ""), output=get(env, GITHUB_OUTPUT, ""),
+        step_summary=get(env, GITHUB_STEP_SUMMARY, ""))
+end
 
 """
     command_settings() -> ArgParseSettings

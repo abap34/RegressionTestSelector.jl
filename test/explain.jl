@@ -192,7 +192,7 @@ end
     t = R.Target(RegressionTestSelector)
     names = R.Names(t)
     m = only(methods(R.outcome_text))
-    recorded(digest) = R.RecordedMethod(R.method_key(names, m), digest, "src/core/explain.jl", 1)
+    recorded(digest) = R.RecordedMethod(R.method_key(names, m), digest, "src/io/explain.jl", 1)
     @test !isempty(R.method_digest(names, m))
     @test R.change_note(recorded("0"), [m], names) == "its code changed"
     @test R.change_note(recorded("0"), Method[], names) == "gone"

@@ -111,23 +111,7 @@ end
 # it extends: its methods are not there when the selection is made, before
 # the test items run.  Its files tell whether they changed.
 
-# The files of the extension `name` of the package in `dir`: `ext/<name>.jl`,
-# or the files under `ext/<name>/`, sorted.
-function extension_files(dir::AbstractString, name::AbstractString)
-    files = String[]
-    file = joinpath(dir, EXTENSION_DIRECTORY, string(name, JULIA_EXTENSION))
-    isfile(file) && push!(files, file)
-    folder = joinpath(dir, EXTENSION_DIRECTORY, name)
-    if isdir(folder)
-        for (root, _, names) in walkdir(folder), f in names
-            push!(files, joinpath(root, f))
-        end
-    end
-    return sort!(files)
-end
-
-extension_digest(dir::AbstractString, name::AbstractString) =
-    digest(join((string(relpath(f, dir), '\0', read(f, String)) for f in extension_files(dir, name)), '\0'))
+extension_digest(dir::AbstractString, name::AbstractString) = files_digest(dir, extension_files(dir, name))
 
 """
     extension_digests(t) -> Vector{Pair{String,String}}

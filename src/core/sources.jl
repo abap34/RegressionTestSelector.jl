@@ -839,16 +839,7 @@ package loaded without a cache file (`--compiled-modules=no`), and for the
 files that no cache file lists.
 """
 function walked_files(dir::AbstractString)
-    paths = String[]
-    for sub in PACKAGE_DIRECTORIES
-        root = joinpath(dir, sub)
-        isdir(root) || continue
-        found = String[]
-        for (path, _, names) in walkdir(root), name in names
-            last(splitext(name)) == JULIA_EXTENSION && push!(found, relpath(joinpath(path, name), dir))
-        end
-        append!(paths, sort!(found))
-    end
+    paths = julia_files(dir)
     modules = included_modules(dir, paths)
     return SourceFile[SourceFile(p, Scope(nothing, get(modules, p, ()))) for p in paths]
 end

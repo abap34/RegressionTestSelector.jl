@@ -42,8 +42,11 @@ end
     # The variables with which this process runs would make another Julia use
     # its environment, or its mode or order, or tell it that it runs in a job
     # of GitHub Actions (when these tests do).
-    const INHERITED = ("JULIA_LOAD_PATH", "JULIA_PROJECT", R.ENV_MODE, R.ENV_EXPLAIN, R.ENV_SHUFFLE, R.GITHUB_ACTIONS,
-        R.GITHUB_EVENT_NAME, R.GITHUB_REF, R.GITHUB_OUTPUT, R.GITHUB_STEP_SUMMARY)
+    using RegressionTestSelectorCLI: RegressionTestSelectorCLI
+    const INHERITED = ("JULIA_LOAD_PATH", "JULIA_PROJECT", R.ENV_MODE, R.ENV_EXPLAIN, R.ENV_SHUFFLE,
+        RegressionTestSelectorCLI.GITHUB_ACTIONS, RegressionTestSelectorCLI.GITHUB_EVENT_NAME,
+        RegressionTestSelectorCLI.GITHUB_REF, RegressionTestSelectorCLI.GITHUB_OUTPUT,
+        RegressionTestSelectorCLI.GITHUB_STEP_SUMMARY)
     clean_env() = Dict(k => v for (k, v) in ENV if !(k in INHERITED))
 
     # Runs `cmd` with the variables `env` and none of the inherited ones:

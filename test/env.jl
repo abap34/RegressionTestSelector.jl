@@ -63,21 +63,3 @@ end
         @test_throws "$(R.ENV_ASSUME) is a list of $(R.listed(R.ASSUME_VALUES)) separated by ','" R.parse_assumptions(wrong)
     end
 end
-
-@testitem "what GitHub Actions tells a step" setup=[Package] begin
-    @test R.read_github(Dict{String,String}()) == R.GitHubVars()
-    @test R.GitHubVars() == R.GitHubVars(false, R.OTHER_EVENT, "", "", "", "")
-    vars = R.read_github(Dict(R.GITHUB_ACTIONS => R.GITHUB_ACTIONS_ON, R.GITHUB_EVENT_NAME => R.EVENT_VALUES[R.PUSH_EVENT],
-        R.GITHUB_REF => R.BRANCH_REF * "main", R.GITHUB_JOB => "test", R.GITHUB_OUTPUT => "o",
-        R.GITHUB_STEP_SUMMARY => "s"))
-    @test vars == R.GitHubVars(; actions=true, event=R.PUSH_EVENT, ref="refs/heads/main", job="test", output="o",
-        step_summary="s")
-    for event in (R.PUSH_EVENT, R.SCHEDULE_EVENT)
-        @test R.read_github(Dict(R.GITHUB_EVENT_NAME => R.EVENT_VALUES[event])).event == event
-    end
-    # The events that a job does not tell apart.
-    for name in ("pull_request", "workflow_dispatch", "")
-        @test R.read_github(Dict(R.GITHUB_EVENT_NAME => name)).event == R.OTHER_EVENT
-    end
-    @test !R.read_github(Dict(R.GITHUB_ACTIONS => "false")).actions
-end

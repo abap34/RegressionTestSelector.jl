@@ -55,35 +55,9 @@ function package_root(entry::AbstractString)
 end
 
 function project_version(root::AbstractString)
-    for name in PROJECT_FILES
-        file = joinpath(root, name)
-        isfile(file) || continue
-        version = get(Base.parsed_toml(file), "version", nothing)
-        return version isa String ? version : NO_VERSION
-    end
-    return NO_VERSION
+    version = get(project_toml(root), "version", nothing)
+    return version isa String ? version : NO_VERSION
 end
-
-# The files of the package in `root` that hold its code: those under `src/`
-# and `ext/`, and its project file, each with its path relative to `root`.
-function code_files(root::AbstractString)
-    files = String[]
-    for d in PACKAGE_DIRECTORIES
-        dir = joinpath(root, d)
-        isdir(dir) || continue
-        for (folder, _, names) in walkdir(dir), name in names
-            push!(files, joinpath(folder, name))
-        end
-    end
-    for name in PROJECT_FILES
-        file = joinpath(root, name)
-        isfile(file) && push!(files, file)
-    end
-    return sort!(files)
-end
-
-files_digest(root::AbstractString) =
-    digest(join((string(relpath(f, root), '\0', read(f, String)) for f in code_files(root)), '\0'))
 
 """
     package_code(name, root) -> String
@@ -100,7 +74,7 @@ function package_code(name::AbstractString, root::Union{Nothing,AbstractString})
     for depot in DEPOT_PATH
         dirname(root) == normpath(joinpath(depot, DEPOT_PACKAGES, name)) && return SLUG_CODE * basename(root)
     end
-    return FILES_CODE * files_digest(root)
+    return FILES_CODE * files_digest(root, code_files(root))
 end
 
 """

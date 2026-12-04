@@ -37,20 +37,6 @@ end
 
 ignored(rel::AbstractString, ignore::IgnoredPaths) = any(r -> occursin(r, rel), ignore.regexes)
 
-# The directories of the code of the tests.
-const TEST_DIRECTORY = "test"
-
-# The files of an environment, which the test process compares by the packages it loads.
-const ENVIRONMENT_FILES = ("Project.toml", "JuliaProject.toml", "Manifest.toml", "JuliaManifest.toml")
-const VERSIONED_MANIFEST = r"^(Julia)?Manifest-v[0-9.]+\.toml$"
-
-# The directory of a version control system, which is not part of the package.
-const VCS_DIRECTORY = ".git"
-
-const JULIA_EXTENSION = ".jl"
-
-is_environment_file(name::AbstractString) = name in ENVIRONMENT_FILES || occursin(VERSIONED_MANIFEST, name)
-
 """
     followed_file(rel) -> Bool
 
@@ -141,34 +127,6 @@ function declarations_only(texts::AbstractDict{String,String})
     return only
 end
 
-digest(bytes) = bytes2hex(sha256(bytes))
-
-"""
-    package_files(dir; exclude=String[]) -> Vector{String}
-
-Every file under `dir`, as a path relative to it with `/` between its parts,
-in sorted order, but those in the directory of git and in the directories
-`exclude` (relative to `dir`).  A link is a file of its own, known by where
-it points, as git knows it: a linked directory is not followed.
-"""
-function package_files(dir::AbstractString; exclude=String[])
-    out = String[]
-    pending = [""]
-    while !isempty(pending)
-        rel = pop!(pending)
-        for name in readdir(isempty(rel) ? dir : joinpath(dir, rel))
-            r = isempty(rel) ? name : string(rel, '/', name)
-            path = joinpath(dir, r)
-            if islink(path) || isfile(path)
-                push!(out, r)
-            elseif isdir(path)
-                (name == VCS_DIRECTORY || r in exclude) || push!(pending, r)
-            end
-        end
-    end
-    return sort!(out)
-end
-
 """
     unfollowed_files(dir; ignore=IgnoredPaths(), exclude=String[]) -> Dict{String,String}
 
@@ -209,27 +167,4 @@ function changed_file(recorded::AbstractDict{String,String}, now::AbstractDict{S
         get(recorded, path, nothing) == get(now, path, nothing) || return path
     end
     return nothing
-end
-
-"""
-    write_digests(path, digests)
-
-Write the digests of files, one `<path>\\t<digest>` per line in sorted order.
-"""
-function write_digests(path::AbstractString, digests::AbstractDict{String,String})
-    open(path, "w") do io
-        for rel in sort!(collect(keys(digests)))
-            println(io, field(rel), '\t', digests[rel])
-        end
-    end
-    return path
-end
-
-function read_digests(path::AbstractString)
-    out = Dict{String,String}()
-    for line in eachline(path)
-        rel, d = split(line, '\t')
-        out[unfield(rel)] = String(d)
-    end
-    return out
 end

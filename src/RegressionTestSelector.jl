@@ -28,14 +28,18 @@ using Test
 
 export @noskip, @testitem, @testsnippet
 
-# The environment variables that the test process and the command line read.
-include("core/env.jl")
+# The environment variables that the test process reads.
+include("env.jl")
 
 # How tests are written, and running one test item.
-include("core/items.jl")
-include("core/run.jl")
+include("items/items.jl")
+include("items/run.jl")
 
-# Globals by the path of their module and their name.
+# Where the files of a package are, and their digests.
+include("files/layout.jl")
+
+# The core: what a test item depends on, what changed since a recording, and
+# which test items run.  Globals by the path of their module and their name.
 include("core/qualified.jl")
 
 # What a test item asks of the method tables and the names of modules
@@ -72,15 +76,20 @@ include("core/special/reflection.jl")
 include("core/special/names.jl")
 include("core/handlers.jl")
 
-# Recording, and why a selection runs what it runs.
+# Recording, and selecting.
 include("core/record.jl")
 include("core/select.jl")
-include("core/explain.jl")
 
-include("core/runner.jl")
+# The files of a recording, and why a selection runs what it runs.
+include("io/trace.jl")
+include("io/recording.jl")
+include("io/explain.jl")
+
+# Running the declared test items when the process exits.
+include("runner.jl")
 
 # A job of a CI service: the files that the test process does not follow.
 # The command line that runs the tests is the package RegressionTestSelectorCLI.
-include("core/files.jl")
+include("files/unfollowed.jl")
 
 end # module

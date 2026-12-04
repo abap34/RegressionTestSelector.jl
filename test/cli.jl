@@ -49,23 +49,23 @@ end
 
 @testitem "a job records on the default branch and in scheduled runs" setup=[Package, Command] begin
     forced(event, ref; default_branch="main") =
-        CLI.forced_record(job_options("/p"; default_branch), R.GitHubVars(; event, ref))
-    @test forced(R.PUSH_EVENT, "refs/heads/main") == "a push to the default branch records"
-    @test forced(R.PUSH_EVENT, "refs/heads/feature") === nothing
-    @test forced(R.PUSH_EVENT, "refs/tags/v1.0") === nothing
-    @test forced(R.PUSH_EVENT, "refs/heads/main"; default_branch="") === nothing
-    @test forced(R.OTHER_EVENT, "refs/pull/1/merge") === nothing
+        CLI.forced_record(job_options("/p"; default_branch), CLI.GitHubVars(; event, ref))
+    @test forced(CLI.PUSH_EVENT, "refs/heads/main") == "a push to the default branch records"
+    @test forced(CLI.PUSH_EVENT, "refs/heads/feature") === nothing
+    @test forced(CLI.PUSH_EVENT, "refs/tags/v1.0") === nothing
+    @test forced(CLI.PUSH_EVENT, "refs/heads/main"; default_branch="") === nothing
+    @test forced(CLI.OTHER_EVENT, "refs/pull/1/merge") === nothing
     # GitHub Actions runs a scheduled run on the default branch, and its event names no branch.
-    @test forced(R.SCHEDULE_EVENT, "refs/heads/main"; default_branch="") == "a scheduled run records"
+    @test forced(CLI.SCHEDULE_EVENT, "refs/heads/main"; default_branch="") == "a scheduled run records"
     # Outside GitHub Actions, no event forces a recording.
-    @test CLI.forced_record(job_options("/p"), R.GitHubVars()) === nothing
+    @test CLI.forced_record(job_options("/p"), CLI.GitHubVars()) === nothing
 end
 
 @testitem "why a job records" setup=[Package, Command] begin
     mktempdir() do dir
         mkpath(joinpath(dir, R.RECORDING_DIR))
         none = R.IgnoredPaths()
-        no_event = R.GitHubVars()
+        no_event = CLI.GitHubVars()
         files = Dict("data.txt" => "1")
         reason(o, now, ignore=none) = CLI.record_reason(o, now, ignore, no_event)
         o = job_options(dir)
@@ -87,7 +87,7 @@ end
         write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nA\t\n")
         @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
         # A job that must record records whatever it finds.
-        @test CLI.record_reason(o, files, none, R.GitHubVars(; event=R.SCHEDULE_EVENT)) == "a scheduled run records"
+        @test CLI.record_reason(o, files, none, CLI.GitHubVars(; event=CLI.SCHEDULE_EVENT)) == "a scheduled run records"
     end
 end
 
@@ -118,8 +118,8 @@ end
         @test w !== nothing && occursin("recordings are of version 1", w) && occursin("every job will record again", w)
         @test CLI.version_warning(joinpath(dir, "none.tsv")) === nothing
         # GitHub Actions shows a line `::warning::` as a warning of the run.
-        @test CLI.warning_line("w", R.GitHubVars(; actions=true)) == "::warning::w"
-        @test CLI.warning_line("w", R.GitHubVars()) == "Warning: w"
+        @test CLI.warning_line("w", CLI.GitHubVars(; actions=true)) == "::warning::w"
+        @test CLI.warning_line("w", CLI.GitHubVars()) == "Warning: w"
     end
 end
 
@@ -143,7 +143,7 @@ end
     @test options("prefix", "--project=.", "--key=") == options("prefix")
     mktempdir() do dir
         output = joinpath(dir, "output")
-        CLI.prefix_to_github(p, R.GitHubVars(; output))
+        CLI.prefix_to_github(p, CLI.GitHubVars(; output))
         @test read(output, String) == "prefix=$p\n"
     end
 end
@@ -152,11 +152,11 @@ end
     mktempdir() do dir
         output, summary = joinpath(dir, "output"), joinpath(dir, "summary")
         r = CLI.JobReport(:selected, true, false, "", 2, 5, 12.34, nothing)
-        CLI.report_to_github(r, R.GitHubVars(; output, step_summary=summary))
+        CLI.report_to_github(r, CLI.GitHubVars(; output, step_summary=summary))
         @test read(output, String) == "mode=selected\nupdated=false\npassed=true\n"
         @test occursin("2 of 5 test items ran", read(summary, String))
         # Nothing is written where GitHub Actions gives no file.
-        CLI.report_to_github(r, R.GitHubVars())
+        CLI.report_to_github(r, CLI.GitHubVars())
         @test read(output, String) == "mode=selected\nupdated=false\npassed=true\n"
     end
     text(r) = sprint(show, MIME"text/plain"(), r)
@@ -181,4 +181,22 @@ end
     # The package declares the app.
     project = Base.parsed_toml(joinpath(pkgdir(CLI), "Project.toml"))
     @test haskey(project["apps"], CLI.APP)
+end
+
+@testitem "what GitHub Actions tells a step" setup=[Package, Command] begin
+    @test CLI.read_github(Dict{String,String}()) == CLI.GitHubVars()
+    @test CLI.GitHubVars() == CLI.GitHubVars(false, CLI.OTHER_EVENT, "", "", "", "")
+    vars = CLI.read_github(Dict(CLI.GITHUB_ACTIONS => CLI.GITHUB_ACTIONS_ON, CLI.GITHUB_EVENT_NAME => CLI.EVENT_VALUES[CLI.PUSH_EVENT],
+        CLI.GITHUB_REF => CLI.BRANCH_REF * "main", CLI.GITHUB_JOB => "test", CLI.GITHUB_OUTPUT => "o",
+        CLI.GITHUB_STEP_SUMMARY => "s"))
+    @test vars == CLI.GitHubVars(; actions=true, event=CLI.PUSH_EVENT, ref="refs/heads/main", job="test", output="o",
+        step_summary="s")
+    for event in (CLI.PUSH_EVENT, CLI.SCHEDULE_EVENT)
+        @test CLI.read_github(Dict(CLI.GITHUB_EVENT_NAME => CLI.EVENT_VALUES[event])).event == event
+    end
+    # The events that a job does not tell apart.
+    for name in ("pull_request", "workflow_dispatch", "")
+        @test CLI.read_github(Dict(CLI.GITHUB_EVENT_NAME => name)).event == CLI.OTHER_EVENT
+    end
+    @test !CLI.read_github(Dict(CLI.GITHUB_ACTIONS => "false")).actions
 end

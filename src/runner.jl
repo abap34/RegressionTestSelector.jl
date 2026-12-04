@@ -10,32 +10,6 @@ function run_order(items::Vector{Item}, shuffle::Shuffle, seed::UInt64)
     return copy(items)
 end
 
-# What the selector keeps in the directory `RECORDING_DIR` of the package
-# under test: the recording (`TRACE_FILE`), which `MODE_RECORD` writes and
-# `MODE_SELECT` and `MODE_PLAN` read; the report of the last selection
-# (`REPORT_FILE`, see `write_report`); the flows between the test items that
-# the recording found (`FLOWS_FILE`, see `write_flows`); and the digests of
-# the files that the tests do not follow when the recording was made
-# (`FILES_FILE`), which the command line of a job writes.
-const RECORDING_DIR = ".rts"
-const TRACE_FILE = "trace.tsv"
-const REPORT_FILE = "report.tsv"
-const FLOWS_FILE = "flows.tsv"
-const FILES_FILE = "files.tsv"
-
-# The file `name` of `RECORDING_DIR` of the package in the directory `pkgdir`.
-recording_file(pkgdir::AbstractString, name::AbstractString) = joinpath(pkgdir, RECORDING_DIR, name)
-
-# The report of a selection (`REPORT_FILE`): a line of its scope, then a line
-# for each test item, separated by tabs:
-#
-#   scope  <scope> <reason> <seconds>
-#   item   <name> run|skip <why>
-const REPORT_SCOPE = "scope"
-const REPORT_ITEM = "item"
-const REPORT_RUN = "run"
-const REPORT_SKIP = "skip"
-
 const NO_HOOK = Returns(nothing)
 
 # Runs `items` in one outer test set, which reports and throws at its end
@@ -54,20 +28,6 @@ function run_items!(outcomes::Vector{Outcome}, items::Vector{Item}, package::Mod
     end
     return outcomes
 end
-
-function write_report(path::AbstractString, s::Selection, items::Vector{Item}, seconds::Float64)
-    open(path, "w") do io
-        println(io, REPORT_SCOPE, '\t', s.scope, '\t', field(s.reason), '\t', seconds)
-        for item in items
-            d = s.decisions[item.name]
-            println(io, REPORT_ITEM, '\t', field(item.name), '\t', d.run ? REPORT_RUN : REPORT_SKIP, '\t', field(d.why))
-        end
-    end
-    return path
-end
-
-# The files that name a package, in the order that Julia reads them.
-const PROJECT_FILES = ("JuliaProject.toml", "Project.toml")
 
 """
     package_under_test(items) -> Module

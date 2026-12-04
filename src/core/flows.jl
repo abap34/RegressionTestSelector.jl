@@ -61,32 +61,6 @@ flows_message(flows::Vector{Flow}) =
     string("RegressionTestSelector: some test items may depend on others, which the selection takes them not to do:\n",
         join(("  " * flow_text(f) for f in flows), '\n'))
 
-function write_flows(path::AbstractString, flows::Vector{Flow})
-    open(path, "w") do io
-        for f in flows
-            println(io, FLOW_VALUES[f.kind], '\t', field(f.from), '\t', field(f.to), '\t', field(f.what))
-        end
-    end
-    return path
-end
-
-"""
-    read_flows(path) -> Vector{Flow}
-
-The flows that a recording wrote (`write_flows`); none when there is no file.
-"""
-function read_flows(path::AbstractString)
-    isfile(path) || return Flow[]
-    flows = Flow[]
-    for line in eachline(path)
-        kind, from, to, what = split(line, '\t')
-        k = enum_of(FLOW_VALUES, kind)
-        k === nothing && error("$path: unknown flow $(repr(kind))")
-        push!(flows, Flow(k, unfield(from), unfield(to), unfield(what)))
-    end
-    return flows
-end
-
 # ------------------------------------------------------- code and values
 
 """
