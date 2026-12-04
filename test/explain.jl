@@ -18,7 +18,7 @@
             R.Definitions() => R.DefinitionsRecord(R.Definition[],
                 Union{Nothing,Vector{R.QualifiedName}}[R.QualifiedName[], R.QualifiedName[]],
                 Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :T), Q(:P, :f)], R.QualifiedName[]]),
-            R.Exports() => R.ExportsRecord([[:f, :x], Symbol[]], trues(2))))
+            R.Exports() => R.ExportsRecord(R.PublicName[], [[:f, :x], Symbol[]], [[(:P,)], R.ModulePath[]], trues(2))))
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
     # What `Dispatch` finds when the recorded methods `changed` changed; P is
@@ -235,7 +235,7 @@ end
     # The names in its code that a change reaches.
     names_f = (R.Definitions() => R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(),
             R.Touched(Set{Int}(), Set{Int}(), Set([Q(:P, :f), Q(:P, :T), Q(:P, :g)]))),
-        R.Exports() => R.ExportChanges([:x, :y], false))
+        R.Exports() => R.ExportChanges([:x, :y], [Q(:P, :x), Q(:P, :y)], false))
     @test rows(item(); found=names_f) ==
-          [(text="names P.T, P.f", note="which a changed type reaches"), (text="names x", note="whose export changed")]
+          [(text="names P.T, P.f", note="which a changed type reaches"), (text="finds P.x", note="through `using`, whose export changed")]
 end

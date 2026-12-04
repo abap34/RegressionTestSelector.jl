@@ -53,21 +53,35 @@ text: a local variable is none of them, and a string is no name.
   code as a value.
 - `implicit`: the names that it finds through `using`, whose meaning an
   export changes (`f` of `!f(x)` under `using P`).
+- `used`: the modules of the package that the module in which it ran uses
+  (`using_modules`), the only ones whose exports `implicit` may come from.
 - `queries`: what it asks of the method tables or the names of modules by
   the globals that it means (`named_query`: `hasmethod` of `Base`, also by
   another name) and by `@isdefined` (`Query`).
 
 When the code could not be read, `refs` is nothing and `queries` asks every
 class of question, as code that cannot be read (`Query`): every change
-counts.
+counts.  `used` is known still.
 """
 struct CodeNames
     refs::Union{Nothing,Vector{QualifiedName}}
     implicit::Vector{Symbol}
+    used::Vector{ModulePath}
     queries::Vector{Query}
 end
 
-const UNKNOWN_NAMES = CodeNames(nothing, Symbol[], Query[Query(class, nothing) for class in instances(QueryClass)])
+unknown_names(used::Vector{ModulePath}) =
+    CodeNames(nothing, Symbol[], used, Query[Query(class, nothing) for class in instances(QueryClass)])
+
+"""
+    using_modules(t, m) -> Vector{ModulePath}
+
+The modules of the package that the module `m` uses (`using`), in which
+the runtime resolves the names that `m` finds through `using`.  No function
+of `Base` lists them: the runtime's own list is read.
+"""
+using_modules(t::Target, m::Module) =
+    sort!(ModulePath[fullname(u) for u in ccall(:jl_module_usings, Any, (Any,), m)::Vector{Any} if u isa Module && own_module(t, u)])
 
 # What `CodeNames` is collected in, for the package `t` in the world `world`.
 struct Meanings
@@ -89,6 +103,7 @@ module `m` in which it ran (`CodeNames`): its body in a scope of its own, as
 """
 function code_names(t::Target, m::Module, item::Item)
     found = Meanings(t)
+    used = using_modules(t, m)
     codes = Any[Expr(:let, Expr(:block), item.code)]
     for name in item.setup
         s = get(DECLARED_SNIPPETS, name, nothing)
@@ -96,9 +111,9 @@ function code_names(t::Target, m::Module, item::Item)
     end
     for ex in codes
         ex isa Union{Expr,Symbol} || continue
-        names!(found, m, ex) || return UNKNOWN_NAMES
+        names!(found, m, ex) || return unknown_names(used)
     end
-    return CodeNames(sorted_names(found.refs), sort!(collect(found.implicit)), sort!(collect(found.queries); by=query_order))
+    return CodeNames(sorted_names(found.refs), sort!(collect(found.implicit)), used, sort!(collect(found.queries); by=query_order))
 end
 
 # Adds what `ex` means in `m`; false when it cannot be read.

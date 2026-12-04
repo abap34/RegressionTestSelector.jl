@@ -47,7 +47,9 @@ end
             Union{Nothing,Vector{R.QualifiedName}}[[Q(:Pkg, :T), Q(:Pkg, :f)], nothing]),
         R.LoadTime() => R.LoadRecord([2], [1], ["Extra Pkg", "Other"]),
         R.Macros() => ["f", "g", "@m"],
-        R.Exports() => R.ExportsRecord([[:f, Symbol("a b")], Symbol[]], BitVector([true, false])),
+        R.Exports() => R.ExportsRecord([R.PublicName((:Pkg,), :f, true, Q(:Pkg, :Inner, :f)),
+                R.PublicName((:Pkg, :A), Symbol("a b"), false, R.UNDEFINED_BINDING), R.PublicName((:Pkg,), :g, true, R.AMBIGUOUS_BINDING)],
+            [[:f, Symbol("a b")], Symbol[]], [[(:Pkg,), (:Pkg, :A)], R.ModulePath[]], BitVector([true, false])),
         R.Reflection() => [[R.Query(R.MODULE_NAMES, Q(:Base, :names)), R.Query(R.MODULE_NAMES, nothing),
                 R.Query(R.SOME_METHODS, Q(:Base, :which), :jl_gf_invoke_lookup)],
             R.Query[]])
@@ -83,6 +85,7 @@ end
         @test R.recorded(back, R.Macros()) == ["f", "g", "@m"]
         x = R.recorded(back, R.Exports())
         @test x.implicit == [[:f, Symbol("a b")], Symbol[]] && x.known == BitVector([true, false])
+        @test x.public == last(kept[6]).public && x.used == [[(:Pkg,), (:Pkg, :A)], R.ModulePath[]]
         @test R.recorded(back, R.Reflection()) == last(kept[7])
         # The handlers that keep nothing.
         @test R.recorded(back, R.Dispatch()) === nothing && R.recorded(back, R.ItemState()) === nothing

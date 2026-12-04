@@ -1,11 +1,3 @@
-@testsnippet Traces begin
-    # A recording that holds `definitions` and nothing else.
-    trace_of(definitions::Vector{R.Definition}) =
-        R.Trace(; records=(R.Definitions() => R.DefinitionsRecord(definitions, Union{Nothing,Vector{R.QualifiedName}}[],
-            Union{Nothing,Vector{R.QualifiedName}}[]),))
-    definitions_of(code::String) = R.collect!(R.Sources(), "f.jl", R.Scope(Module(:Pkg), ()), Meta.parseall(code)).definitions
-end
-
 @testitem "the names that the code of a test item means" setup=[Package] begin
     t = R.Target(RegressionTestSelector)
     m = Module(:Item)
@@ -27,6 +19,9 @@ end
     @test n.refs == [Q(:RegressionTestSelector, name) for name in (:Decision, :Outcome, :Snippet, :Trace, :read_trace)]
     # Found through `using`, which an export changes; not what is imported by name.
     @test :sum in n.implicit && !(:read_trace in n.implicit) && !(:D in n.implicit) && !(:S in n.implicit)
+    # The modules of the package that its module uses, where the runtime
+    # resolves what it finds through `using`; not `Test`, `Base` or `Core`.
+    @test n.used == [(:RegressionTestSelector,)]
     # What it asks of the method tables and the names of modules, by the
     # functions that it means, not by their names.
     asks(code) = meant(code).queries
@@ -45,6 +40,8 @@ end
     @test length(meant(:(@broken)).queries) == length(instances(R.QueryClass))
     local_only = meant(:(x = 1))
     @test isempty(local_only.refs) && isempty(local_only.implicit)
+    # Code that cannot be read still knows the modules that its module uses.
+    @test meant(:(@broken)).used == [(:RegressionTestSelector,)]
 end
 
 @testitem "the names that a type names" setup=[Package] begin
@@ -103,17 +100,39 @@ end
     @test R.computed_constants!(changed(), t, [other("register(Changed)", [:Changed, :register])]) isa String
 end
 
-@testitem "the names whose export changed" setup=[Package, Traces] begin
-    changed(before, after) = R.changed_exports(trace_of(definitions_of(before)), definitions_of(after))
-    @test changed("export a\nexport b", "export b, a") == Symbol[]
-    @test changed("export a", "export a, b") == [:b]
-    @test changed("export a, b", "export a") == [:b]
-    @test changed("export answer", "public answer") == [:answer]
-    @test changed("public answer", "export answer") == [:answer]
-    # Each module counts on its own.
-    @test changed("export answer\nmodule Inner\nexport answer\nend", "module Inner\nexport answer\nend") == [:answer]
-    @test changed("module A\nexport x\nend", "module B\nexport x\nend") == [:x]
-    @test changed("export a, b", "export c") == [:a, :b, :c]
+@testitem "the names whose export changed" setup=[Package] begin
+    # A name that the module `mod` exports (or only declares public), meaning
+    # the global of its own module unless said.
+    p(mod, name; exported=true, meaning=R.QualifiedName(mod, name)) = R.PublicName(mod, name, exported, meaning)
+    changed(before, now) = (R.changed_public_names(before, now), R.changed_through_using(before, now))
+    a, b = p((:P,), :a), p((:P,), :b)
+    @test changed([a, b], [b, a]) == (Symbol[], R.QualifiedName[])
+    @test changed([a], [a, b]) == ([:b], [Q(:P, :b)])
+    @test changed([a, b], [a]) == ([:b], [Q(:P, :b)])
+    # `using` brings in the exported names only.
+    @test changed([a], [p((:P,), :a; exported=false)]) == ([:a], [Q(:P, :a)])
+    @test changed([p((:P,), :a; exported=false)], [a]) == ([:a], [Q(:P, :a)])
+    @test changed([a], [a, p((:P,), :c; exported=false)]) == ([:c], R.QualifiedName[])
+    # An exported name that means another global now.
+    @test changed([a], [p((:P,), :a; meaning=Q(:Base, :a))]) == ([:a], [Q(:P, :a)])
+    @test changed([a], [p((:P,), :a; meaning=R.AMBIGUOUS_BINDING)]) == ([:a], [Q(:P, :a)])
+    # Each module counts on its own: a submodule that exports the name too
+    # does not hide that the parent no longer does.
+    inner = p((:P, :Inner), :a)
+    @test changed([a, inner], [inner]) == ([:a], [Q(:P, :a)])
+    @test changed([a], [a, inner]) == ([:a], [Q(:P, :Inner, :a)])
+end
+
+@testitem "the names that the modules of the package declare public are read from their bindings" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    public = R.public_names(t)
+    @test !isempty(public)
+    for x in public
+        m = foldl(getproperty, x.mod[2:end]; init=RegressionTestSelector)
+        @test x.exported == Base.isexported(m, x.name) && Base.ispublic(m, x.name)
+        @test x.meaning == R.binding_meaning(GlobalRef(m, x.name))
+    end
+    @test issorted(public; by=x -> (x.mod, x.name))
 end
 
 @testitem "a supertype that moves is one that the type leaves and one that it joins" setup=[Package] begin

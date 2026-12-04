@@ -328,26 +328,6 @@ end
 
 is_export(@nospecialize(ex)) = Meta.isexpr(ex, (:export, :public))
 
-"""
-    PublicName
-
-A name that a module of the package declares public: where (the file, and
-the modules inside it, as in `Definition`), whether it is `export`ed or only
-`public`, and the name.  `using` brings in the exported names only, and only
-those of the module that it names.
-"""
-struct PublicName
-    file::String
-    mod::ModulePath
-    exported::Bool
-    name::Symbol
-end
-
-"""
-    public_names(definitions) -> Set{PublicName}
-
-What the `export` and `public` definitions declare.
-"""
 # The expression of the text of a definition, or nothing when the text does
 # not parse: the text that `expr_text` prints of some code is no syntax
 # (`(g::AG)::!IsDirected` of `@traitfn`).
@@ -357,19 +337,6 @@ function parsed_text(text::AbstractString)
     catch
         return nothing
     end
-end
-
-function public_names(definitions::Vector{Definition})
-    out = Set{PublicName}()
-    for d in definitions
-        d.kind == EXPORT_KIND || continue
-        ex = parsed_text(d.text)
-        Meta.isexpr(ex, (:export, :public)) || continue
-        for n in ex.args
-            n isa Symbol && push!(out, PublicName(d.file, d.mod, ex.head === :export, n))
-        end
-    end
-    return out
 end
 
 # ------------------------------------------------------------------------ names

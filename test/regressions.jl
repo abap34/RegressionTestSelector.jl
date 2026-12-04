@@ -91,6 +91,38 @@ end
     end
 end
 
+@noskip @testitem "an export runs the test items whose modules use its module" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        # `inner` uses `Inner` through its snippet; `outer` uses the package only.
+        pkg = fixture(dir, "CasePkg", """
+            export answer
+            answer() = 42
+            module Inner
+            helper() = 1
+            export helper
+            end
+            """, """
+            @testsnippet UseInner begin
+                using CasePkg.Inner
+            end
+            @testitem "inner" setup=[UseInner] begin
+                @test helper() == 1
+            end
+            @testitem "outer" begin
+                @test answer() == 42
+            end
+            """)
+        @test record!(pkg).ok
+        # `Inner` exports `answer` too, which `outer` does not find through it.
+        plan = planned(pkg, CASE_SOURCE => ("export helper" => "export helper, answer\nanswer() = 1"))
+        @test chosen(plan) == String[]
+        # `Inner` no longer exports `helper`, which `inner` finds through it.
+        plan = planned(pkg, CASE_SOURCE => ("export helper" => ""))
+        @test chosen(plan) == ["inner"]
+        @test plan.items["inner"] == "its code finds CasePkg.Inner.helper through `using`, whose export changed"
+    end
+end
+
 @noskip @testitem "a changed parameter of a supertype changes its subtypes" setup=[Package, Processes, Regressions] begin
     mktempdir() do dir
         pkg = case_package(dir, """

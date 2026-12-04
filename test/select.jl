@@ -12,7 +12,8 @@
             snippets=Dict(:S => "x = 1"), items,
             records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]],
                     Union{Nothing,Vector{R.QualifiedName}}[refs for _ in items]),
-                R.Exports() => R.ExportsRecord([implicit for _ in items], BitVector([known for _ in items]))))
+                R.Exports() => R.ExportsRecord(R.PublicName[], [implicit for _ in items], [[(:P,)] for _ in items],
+                    BitVector([known for _ in items]))))
     end
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
@@ -22,7 +23,9 @@
         R.TypeReader(NAMES), NAMES)
     definitions(; touched_methods=Int[], touched_signatures=Int[], types=Set{R.QualifiedName}()) = R.Definitions() =>
         R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(), R.Touched(Set(touched_methods), Set(touched_signatures), types))
-    exports(names) = R.Exports() => R.ExportChanges(names, false)
+    # The names `names` whose export changed, which `using` brings in
+    # differently from the modules `through` (`P`, unless said).
+    exports(names; through=[Q(:P, name) for name in names]) = R.Exports() => R.ExportChanges(names, through, false)
     # Why the test item `item`, declared now with `snippets`, runs, given its
     # recording `r` (nothing: none) and what the handlers in `found` found.
     function why(found...; r=recorded(), item=test_item(), snippets=Dict(:S => "x = 1"), trace=trace_with(r))
@@ -54,13 +57,18 @@ end
     @test why(definitions(touched_signatures=[1])) == "its calls involve a changed type"
     @test why(definitions(types=Set([Q(:P, :f)]))) == "its code names a name that a changed type or constant reaches"
     @test why(definitions(types=Set([Q(:P, :g)]))) == ""
-    @test why(exports([:f])) == "its code names a name whose export changed"
+    @test why(exports([:f])) == "its code finds P.f through `using`, whose export changed"
     # `x` is a global of its snippet, which no export changes.
     @test why(exports([:x])) == ""
+    # An export of a module that its module does not use, and a name made
+    # only `public`, change nothing that it finds.
+    @test why(exports([:f]; through=[Q(:P, :Inner, :f)])) == ""
+    @test why(exports([:f]; through=R.QualifiedName[])) == ""
     # Code that could not be read means every name.
     unknown = trace_with(recorded(); refs=nothing, implicit=Symbol[], known=false)
     @test why(definitions(types=Set([Q(:P, :g)])); trace=unknown) == "its code names a name that a changed type or constant reaches"
-    @test why(exports([:x]); trace=unknown) == "its code names a name whose export changed"
+    @test why(exports([:x]); trace=unknown) == "its code could not be read, and the export of a module that it uses changed: P.x"
+    @test why(exports([:x]; through=[Q(:Other, :x)]); trace=unknown) == ""
     @test why(; trace=unknown) == ""
     # The first reason is given, in the order of the handlers.
     @test why(dispatch(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"

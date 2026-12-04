@@ -1,4 +1,4 @@
-const TRACE_VERSION = "13"
+const TRACE_VERSION = "14"
 
 # How the records of the file of a recording begin; the records of a handler
 # begin with its own tag (`handler_tag`).

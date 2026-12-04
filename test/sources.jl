@@ -254,17 +254,6 @@ end
     @test R.import_conditions(Meta.parse("using Base: sqrt")) == []
 end
 
-@testitem "export and public are kept apart, by module" setup=[Package, Definitions] begin
-    names(code) = R.public_names(definitions(code).definitions)
-    @test names("export a, b\npublic c") ==
-          Set([R.PublicName("f.jl", (), true, :a), R.PublicName("f.jl", (), true, :b), R.PublicName("f.jl", (), false, :c)])
-    @test names("export a") != names("public a")
-    @test names("module A\nexport a\nend") == Set([R.PublicName("f.jl", (:A,), true, :a)])
-    @test names("export a\nexport b") == names("export b, a")
-    # `export @m` names a macro.
-    @test R.PublicName("f.jl", (), true, Symbol("@m")) in names("export @m")
-end
-
 @testitem "the names that top-level code and the code that methods build use" setup=[Package, Definitions] begin
     s = definitions("""
         using Base: sqrt
