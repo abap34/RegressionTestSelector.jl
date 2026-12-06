@@ -48,7 +48,8 @@ end
 function names_any(m::Method, names::Set{Symbol})
     code = try
         Base.uncompressed_ir(m).code
-    catch
+    catch err
+        rethrow_interrupt(err)
         return true
     end
     return any(st -> has_symbol(st, names), code)

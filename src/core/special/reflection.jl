@@ -25,7 +25,8 @@ function table_query(t::Target, m::Method)
         isdefined(m, :source) || return nothing
         code = try
             Base.uncompressed_ir(m).code
-        catch
+        catch err
+            rethrow_interrupt(err)
             return nothing
         end
         for st in code

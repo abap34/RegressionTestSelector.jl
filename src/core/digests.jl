@@ -218,7 +218,8 @@ processes; "" counts as changed.
 function method_digest(names::Names, m::Method)
     text = try
         method_text(names, m)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return ""
     end
     return string(hash(text); base=16)

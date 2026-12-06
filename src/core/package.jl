@@ -45,6 +45,16 @@ function memo!(f::F, cache::AbstractDict{K,V}, @nospecialize(key)) where {F,K,V}
 end
 
 """
+    rethrow_interrupt(err)
+
+Throws `err` when it is an interrupt, and is the first line of a `catch`
+that answers a failure: the code that a package or its tests wrote may not
+parse, lower, expand or run here, and where such a failure only means that
+what the code is is not known, it is caught.
+"""
+rethrow_interrupt(err) = err isa InterruptException ? throw(err) : nothing
+
+"""
     own_module(t, mod) -> Bool
 
 Whether `mod` is a module of the package under test (or one of its submodules).

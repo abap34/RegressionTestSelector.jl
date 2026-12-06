@@ -120,7 +120,8 @@ end
 function names!(found::Meanings, m::Module, @nospecialize(ex))
     resolved, bindings = try
         resolved_syntax(m, ex)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return false
     end
     for b in bindings.info

@@ -34,6 +34,7 @@ function evaluate_setup(m::Module, item::Item)
         end
         return nothing
     catch err
+        rethrow_interrupt(err)
         return err
     end
 end

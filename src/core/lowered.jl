@@ -12,7 +12,8 @@ function lowered(scope::Scope, @nospecialize(ex), macros::Bool=false)
     (mod === nothing || !(macros || expands_only_known_macros(mod, ex))) && return nothing
     code = try
         Meta.lower(mod, ex)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
     return Meta.isexpr(code, :thunk, 1) && code.args[1] isa Core.CodeInfo ? code.args[1]::Core.CodeInfo : nothing
@@ -55,7 +56,8 @@ function expanded_toplevel(scope::Scope, @nospecialize(ex), macros::Bool=false)
     (mod === nothing || !Meta.isexpr(ex, :macrocall) || !(macros || expands_only_known_macros(mod, ex))) && return nothing
     expanded = try
         macroexpand(mod, ex)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
     Meta.isexpr(expanded, :toplevel) && return expanded

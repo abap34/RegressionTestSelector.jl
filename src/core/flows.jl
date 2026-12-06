@@ -266,7 +266,8 @@ The globals that the lowered code of the method `m` reads and writes
 function method_uses(m::Method)
     code = try
         Base.uncompressed_ir(m)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return GlobalUses()
     end
     return global_uses!(GlobalUses(), code)
@@ -295,7 +296,8 @@ end
 function lowered_uses!(u::GlobalUses, m::Module, @nospecialize(ex))
     lowered = try
         Meta.lower(m, ex)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return u
     end
     return reads!(u, lowered)

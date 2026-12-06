@@ -488,7 +488,8 @@ function value_refs(t::Target, m::Method)
             isdefined(cm, :source) || continue
             value_refs!(out, t, Base.uncompressed_ir(cm).code)
         end
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
     return sorted_names(out)

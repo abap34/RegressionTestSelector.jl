@@ -49,7 +49,8 @@ end
 function SignatureCall(key::AbstractString)
     ex = try
         Meta.parse(key)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return SignatureCall(key, nothing)
     end
     variables = Any[]

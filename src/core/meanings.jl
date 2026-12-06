@@ -50,7 +50,8 @@ const MAX_IMPORTS = 16
 function owner_module(mod::Module, s::Symbol)
     try
         return Base.binding_module(mod, s)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
 end

@@ -54,7 +54,8 @@ function included_files(t::Target, top::Module)
     (origin === nothing || origin.cachepath === nothing) && return nothing
     _, (_, sources, _) = try
         Base.parse_cache_header(origin.cachepath)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
     files = SourceFile[]
@@ -171,6 +172,7 @@ function parsed_file(dir::AbstractString, rel::String)
     try
         return Meta.parseall(read(joinpath(dir, rel), String); filename=rel)
     catch err
+        rethrow_interrupt(err)
         return ParseFailure(sprint(showerror, err))
     end
 end

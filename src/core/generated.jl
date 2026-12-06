@@ -31,7 +31,8 @@ function generate(mi::Core.MethodInstance, world::UInt)
         gen isa Core.GeneratedFunctionStub || return Base.invoke_in_world(m.primary_world, gen, world, m, args...)
         body = Base.invoke_in_world(m.primary_world, gen.gen, args...)
         has_macro_call(body) && macroexpand(m.module, body; legacyscope=false)
-    catch
+    catch err
+        rethrow_interrupt(err)
     end
     return
 end

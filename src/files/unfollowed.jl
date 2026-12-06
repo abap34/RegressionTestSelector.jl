@@ -66,7 +66,8 @@ is_literal_include(@nospecialize(ex)) =
 function top_level(text::String)
     parsed = try
         Meta.parseall(text)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
     return Meta.isexpr(parsed, :toplevel) ? parsed.args : nothing

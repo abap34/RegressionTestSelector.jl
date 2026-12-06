@@ -334,7 +334,8 @@ is_export(@nospecialize(ex)) = Meta.isexpr(ex, (:export, :public))
 function parsed_text(text::AbstractString)
     try
         return Meta.parse(text)
-    catch
+    catch err
+        rethrow_interrupt(err)
         return nothing
     end
 end

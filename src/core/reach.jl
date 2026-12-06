@@ -189,7 +189,8 @@ function evaluated(reader::TypeReader, @nospecialize(ex))
     # began to run, in a later world: they are read in the latest one.
     value = try
         Base.invokelatest(built, reader, ex, Pair{Symbol,TypeVar}[])
-    catch
+    catch err
+        rethrow_interrupt(err)
         NotBuilt()
     end
     return value isa NotBuilt ? nothing : Some{Any}(value)
@@ -215,7 +216,8 @@ function read_type(reader::TypeReader, text::String)
     get!(reader.read, text) do
         ex = try
             Meta.parse(text)
-        catch
+        catch err
+            rethrow_interrupt(err)
             return nothing
         end
         ex = readable(reader, ex)
