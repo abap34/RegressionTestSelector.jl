@@ -84,10 +84,8 @@ function dependents(t::Target)
     for (id, mod) in Base.loaded_modules
         (id == root || id.uuid === nothing || own_module(t, mod)) && continue
         dir = Base.pkgdir(mod)
-        (dir === nothing || Base.is_stdlib(id)) && continue
-        project = joinpath(dir, "Project.toml")
-        isfile(project) || continue
-        listed = get(Base.parsed_toml(project), "deps", Dict{String,Any}())::Dict{String,Any}
+        (dir === nothing || Base.is_stdlib(id) || project_file(dir) === nothing) && continue
+        listed = get(project_toml(dir), "deps", Dict{String,Any}())::Dict{String,Any}
         deps[id] = Set{Base.UUID}(Base.UUID(u::String) for u in values(listed))
     end
     found = Set{Base.PkgId}()
@@ -200,7 +198,7 @@ it to, so that no test item reads what it computed.  Then a change of a
 method that only a workload ran is followed as any other.
 """
 function loaded_without_workloads(t::Target)
-    project = Base.parsed_toml(joinpath(t.dir, "Project.toml"))
+    project = project_toml(t.dir)
     name, uuid = project["name"]::String, project["uuid"]::String
     mktempdir() do dir
         # An environment that has the package, to which preferences of the

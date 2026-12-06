@@ -13,11 +13,14 @@ const PACKAGE_DIRECTORIES = (SOURCE_DIRECTORY, EXTENSION_DIRECTORY)
 # The directories of the code of the tests.
 const TEST_DIRECTORY = "test"
 
-# The files that name a package, in the order that Julia reads them.
-const PROJECT_FILES = ("JuliaProject.toml", "Project.toml")
+# The files that name a package, in the order that Julia reads them; the
+# first is the one that a new environment is written to.
+const PROJECT_FILE = "Project.toml"
+const JULIA_PROJECT_FILE = "JuliaProject.toml"
+const PROJECT_FILES = (JULIA_PROJECT_FILE, PROJECT_FILE)
 
 # The files of an environment, which the test process compares by the packages it loads.
-const ENVIRONMENT_FILES = ("Project.toml", "JuliaProject.toml", "Manifest.toml", "JuliaManifest.toml")
+const ENVIRONMENT_FILES = (PROJECT_FILE, JULIA_PROJECT_FILE, "Manifest.toml", "JuliaManifest.toml")
 const VERSIONED_MANIFEST = r"^(Julia)?Manifest-v[0-9.]+\.toml$"
 
 # The directory of a version control system, which is not part of the package.

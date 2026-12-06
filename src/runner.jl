@@ -42,13 +42,9 @@ function package_under_test(items::Vector{Item})
     start = isabspath(file) ? dirname(file) : pwd()
     dir = start
     while true
-        for name in PROJECT_FILES
-            project = joinpath(dir, name)
-            isfile(project) || continue
-            p = Base.parsed_toml(project)
-            pkg, uuid = get(p, "name", nothing), get(p, "uuid", nothing)
-            (pkg isa String && uuid isa String) && return Base.require(Base.PkgId(Base.UUID(uuid), pkg))
-        end
+        p = project_toml(dir)
+        pkg, uuid = get(p, "name", nothing), get(p, "uuid", nothing)
+        (pkg isa String && uuid isa String) && return Base.require(Base.PkgId(Base.UUID(uuid), pkg))
         parent = dirname(dir)
         parent == dir && error("no package in $start or above it: the test items test a package")
         dir = parent

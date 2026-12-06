@@ -93,14 +93,9 @@ end
 # the directory of the package that it extends, which the environment has.
 function is_extension(id::Base.PkgId, mod::Module)
     root = Base.pkgdir(mod)
-    root === nothing && return false
-    for name in PROJECT_FILES
-        file = joinpath(root, name)
-        isfile(file) || continue
-        uuid = get(Base.parsed_toml(file), "uuid", nothing)
-        return uuid isa String && id.uuid != Base.UUID(uuid)
-    end
-    return false
+    (root === nothing || project_file(root) === nothing) && return false
+    uuid = get(project_toml(root), "uuid", nothing)
+    return uuid isa String && id.uuid != Base.UUID(uuid)
 end
 
 """

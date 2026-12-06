@@ -169,3 +169,13 @@ end
         @test R.read_digests(R.write_digests(joinpath(dir, "none.tsv"), Dict{String,String}())) == Dict{String,String}()
     end
 end
+
+@testitem "the project file of a package is JuliaProject.toml before Project.toml" setup=[Package] begin
+    mktempdir() do dir
+        @test R.project_file(dir) === nothing && R.project_toml(dir) == Dict{String,Any}()
+        write(joinpath(dir, R.PROJECT_FILE), "name = \"Plain\"\n")
+        @test R.project_file(dir) == joinpath(dir, R.PROJECT_FILE) && R.project_toml(dir)["name"] == "Plain"
+        write(joinpath(dir, R.JULIA_PROJECT_FILE), "name = \"Julia\"\n")
+        @test R.project_file(dir) == joinpath(dir, R.JULIA_PROJECT_FILE) && R.project_toml(dir)["name"] == "Julia"
+    end
+end
