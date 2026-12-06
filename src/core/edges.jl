@@ -215,10 +215,10 @@ end
 
 # Whether a node of the graph (a method instance, a method, or the module
 # of top-level code) is code of the tests.
-test_code(@nospecialize(_)) = false
-test_code(mi::Core.MethodInstance) = test_code(mi.def)
-test_code(m::Method) = test_module(m.module)
-test_code(m::Module) = test_module(m)
+is_test_node(@nospecialize(_)) = false
+is_test_node(mi::Core.MethodInstance) = is_test_node(mi.def)
+is_test_node(m::Method) = test_module(m.module)
+is_test_node(m::Module) = test_module(m)
 
 # The method of the node `i` when it is a method of the package, or nothing.
 function own_node_method(g::EdgeGraph, i::Int)
@@ -232,7 +232,7 @@ end
 function outside_nodes(g::EdgeGraph, from::Dict{Int,Int}, i::Int)
     n = 0
     p = from[i]
-    while p != 0 && own_node_method(g, p) === nothing && !test_code(g.nodes[p])
+    while p != 0 && own_node_method(g, p) === nothing && !is_test_node(g.nodes[p])
         n += 1
         p = from[p]
     end
@@ -280,7 +280,7 @@ function reached_methods(g::EdgeGraph, order::Vector{Pair{Int,Int}})
         i = queue[k]
         source, n = get(label, i, i => 0)
         for j in g.out[i]
-            (haskey(own, j) || haskey(label, j) || test_code(g.nodes[j])) && continue
+            (haskey(own, j) || haskey(label, j) || is_test_node(g.nodes[j])) && continue
             label[j] = source => n + 1
             push!(queue, j)
         end
@@ -433,7 +433,7 @@ end
 # The nodes of `order` (`closure`) that a method that is not of Base or Core
 # reaches over the edges, itself included.
 function reached_from_other_code(g::EdgeGraph, order::Vector{Pair{Int,Int}})
-    other(j) = (m = graph_method(g.nodes[j]); m isa Method && !(Base.moduleroot(m.module) in (Base, Core)))
+    other(j) = (m = graph_method(g.nodes[j]); m isa Method && !(Base.moduleroot(m.module) in BASE_AND_CORE))
     return reached_from(g, Int[j for (j, _) in order if other(j)], _ -> false)
 end
 

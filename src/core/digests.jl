@@ -220,7 +220,7 @@ function code_methods(m::Method)
     return collect(methods(gen))
 end
 
-function method_text(names::Names, m::Method)
+function digest_text(names::Names, m::Method)
     io = IOBuffer()
     print(io, m.nargs, ' ', m.isva, ' ', m.nospecialize, ' ', m.constprop, ' ', m.purity, ' ', m.nkw, ' ')
     for text in sort!([sprint(io -> source_text(io, names, cm)) for cm in code_methods(m)])
@@ -240,7 +240,7 @@ between processes, which counts as changed.
 """
 function method_digest(names::Names, m::Method)
     text = try
-        method_text(names, m)
+        digest_text(names, m)
     catch err
         rethrow_interrupt(err)
         return UNKNOWN_DIGEST

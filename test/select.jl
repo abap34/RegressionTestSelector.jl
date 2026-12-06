@@ -80,19 +80,19 @@ end
     # Directly, and for a change that the selection does not follow, also
     # where nothing else changed.
     for s in (R.select_all(items, "because"), R.select(trace_with(recorded()), R.unfollowed("because"), items))
-        @test s.scope === :all && s.reason == "because"
+        @test s.scope === R.SCOPE_ALL && s.reason == "because"
         @test all(d -> d.run && d.why == "because", values(s.decisions))
         @test sort!(collect(keys(s.decisions))) == ["a", "b"]
     end
     u = R.unfollowed("because")
     @test u.reason == "because" && isempty(u.found) && R.changed(u, R.Dispatch()) === nothing
     # Without a reason, the same test items are decided one by one: new ones.
-    @test R.select(trace_with(nothing), R.Changes(), items).scope === :some
+    @test R.select(trace_with(nothing), R.Changes(), items).scope === R.SCOPE_SOME
 end
 
 @testitem "the report of a selection" setup=[Package] begin
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a\tb", "c")]
-    s = R.Selection(:some, "", Dict("a\tb" => R.Decision(true, "its code changed"), "c" => R.Decision(false, "")))
+    s = R.Selection(R.SCOPE_SOME, "", Dict("a\tb" => R.Decision(true, "its code changed"), "c" => R.Decision(false, "")))
     mktempdir() do dir
         path = R.write_report(joinpath(dir, "report.tsv"), s, items, 0.5)
         lines = [split(l, '\t') for l in eachline(path)]

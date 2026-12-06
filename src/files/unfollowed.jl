@@ -43,7 +43,7 @@ ignored(rel::AbstractString, ignore::IgnoredPaths) = any(r -> occursin(r, rel), 
 Whether the test process follows the changes of the file `rel` (relative to
 the package) by itself: a Julia file under `src/` or `ext/`, or a file of an
 environment at the top of the package or in `test/`.  The Julia files under
-`test/` are followed only for their declarations (`test_code`).
+`test/` are followed only for their declarations (`unfollowed_test_code`).
 """
 function followed_file(rel::AbstractString)
     parts = splitpath(rel)
@@ -77,14 +77,14 @@ end
 included_file(rel::AbstractString, path::AbstractString) = normpath(joinpath(dirname(rel), path))
 
 """
-    test_code(text, dropped) -> String
+    unfollowed_test_code(text, dropped) -> String
 
 The code of a test file that the test process does not follow: the file
 without its declarations of test items and snippets and without the
 `include(path)`s for whose `path` `dropped` is true, as code without line
 numbers; empty when nothing is left.  A file that does not parse is its text.
 """
-function test_code(text::String, dropped)
+function unfollowed_test_code(text::String, dropped)
     exprs = top_level(text)
     exprs === nothing && return text
     kept = Any[ex for ex in exprs
@@ -108,7 +108,7 @@ that includes itself, through others or not, and a file that is not among
 `texts`, are not in `S`).
 """
 function declarations_only(texts::AbstractDict{String,String})
-    code = Dict(rel => test_code(text, Returns(true)) for (rel, text) in texts)
+    code = Dict(rel => unfollowed_test_code(text, Returns(true)) for (rel, text) in texts)
     includes = Dict{String,Vector{String}}()
     for (rel, text) in texts
         exprs = top_level(text)
@@ -132,7 +132,7 @@ end
     unfollowed_files(dir; ignore=IgnoredPaths(), exclude=String[]) -> Dict{String,String}
 
 The files of the package at `dir` that the test process does not follow
-(`followed_file`, `test_code`, `declarations_only`), by their path relative
+(`followed_file`, `unfollowed_test_code`, `declarations_only`), by their path relative
 to `dir`, with the digest of their content.  Files that `ignore` matches,
 the directories `exclude` (relative to `dir`) and the directory of git are
 left out.
@@ -148,7 +148,7 @@ function unfollowed_files(dir::AbstractString; ignore::IgnoredPaths=IgnoredPaths
         if islink(path)
             out[rel] = digest(readlink(path))
         elseif is_test_code(rel)
-            code = test_code(texts[rel], path -> included_file(rel, path) in only)
+            code = unfollowed_test_code(texts[rel], path -> included_file(rel, path) in only)
             isempty(code) || (out[rel] = digest(code))
         else
             out[rel] = digest(read(path))

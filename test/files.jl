@@ -42,7 +42,7 @@ end
 
 @testitem "the code of a test file besides its declarations" setup=[Package] begin
     # The code of a file whose `include`s are all of files of declarations only.
-    code(text) = R.test_code(text, Returns(true))
+    code(text) = R.unfollowed_test_code(text, Returns(true))
     @test code("""
         @testsnippet S begin
             x = 1
@@ -66,7 +66,7 @@ end
     @test code("include(joinpath(@__DIR__, \"a.jl\"))") != ""
     @test code("for f in readdir()\n    include(f)\nend") != ""
     # An `include` of a file that holds more than declarations is code.
-    @test R.test_code("include(\"a.jl\")\ninclude(\"b.jl\")\n", ==("a.jl")) == "include(\"b.jl\")"
+    @test R.unfollowed_test_code("include(\"a.jl\")\ninclude(\"b.jl\")\n", ==("a.jl")) == "include(\"b.jl\")"
     # A file that does not parse is its text.
     @test code("f(x = \n") == "f(x = \n"
     # Data that a test item reads from a `.jl` file is code.

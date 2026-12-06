@@ -88,8 +88,8 @@ const STATIC_MACRO = Symbol("@static")
 # The macros whose effect the classification of definitions knows.
 const KNOWN_MACROS = (TRANSPARENT_MACROS..., TYPE_MACROS..., DOC_MACRO, STATIC_MACRO)
 
-# The modules whose macros those are.
-const BASE_MODULES = (:Base, :Core)
+# The names of the modules whose macros those are.
+const BASE_MODULES = map(nameof, BASE_AND_CORE)
 
 """
     macro_symbol(m, modules=BASE_MODULES) -> Union{Symbol,Nothing}

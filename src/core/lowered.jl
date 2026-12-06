@@ -25,7 +25,7 @@ end
 # what the tests see (count its expansions, define a global, register a name),
 # and what it does while it expands is not in the code that it returns.  The
 # macros of `Base` and `Core` do neither.
-const EXPANDED_MACRO_MODULES = (Base, Core)
+const EXPANDED_MACRO_MODULES = BASE_AND_CORE
 
 """
     expands_only_known_macros(mod, ex) -> Bool

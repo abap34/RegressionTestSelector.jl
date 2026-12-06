@@ -94,13 +94,13 @@ end
 @testitem "the report of a selection, read by the job" setup=[Package, Command] begin
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a", "b", "c")]
     mktempdir() do dir
-        s = R.Selection(:some, "", Dict("a" => R.Decision(true, "new test item"), "b" => R.Decision(false, ""),
+        s = R.Selection(R.SCOPE_SOME, "", Dict("a" => R.Decision(true, "new test item"), "b" => R.Decision(false, ""),
             "c" => R.Decision(true, "@noskip")))
         r = CLI.read_report(R.write_report(joinpath(dir, "some.tsv"), s, items, 0.1))
-        @test r == (scope="some", reason="", ran=2, items=3)
+        @test r == (scope=R.SCOPE_SOME, reason="", ran=2, items=3)
         all = R.select_all(items, "another environment: X 1.0")
         @test CLI.read_report(R.write_report(joinpath(dir, "all.tsv"), all, items, 0.1)) ==
-              (scope="all", reason="another environment: X 1.0", ran=3, items=3)
+              (scope=R.SCOPE_ALL, reason="another environment: X 1.0", ran=3, items=3)
         @test CLI.read_report(joinpath(dir, "none.tsv")) === nothing
         trace = joinpath(dir, "trace.tsv")
         write(trace, "V\t3\nI\ta\nI\tb\nM\tI\n")

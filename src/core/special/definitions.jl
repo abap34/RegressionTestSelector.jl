@@ -136,7 +136,7 @@ TypeChanges() = TypeChanges(Definition[], Definition[], Set{QualifiedName}(), no
 Base.isempty(c::TypeChanges) = isempty(c.changed) && isempty(c.added)
 
 # A type definition for a person.
-type_text(d::Definition) = string(d.file, ": ", d.name)
+type_definition_text(d::Definition) = string(d.file, ": ", d.name)
 
 # The order in which type definitions are listed.
 type_order(d::Definition) = (d.file, d.name)
@@ -160,7 +160,7 @@ function type_changes(trace::Trace, t::Target, now::Vector{Definition})
         a !== nothing && a.text == d.text && continue
         push!(changed, d)
         known = a === nothing ? d.qualified : union(d.qualified, a.qualified)
-        isempty(known) && return TypeChanges(changed, added, types, "a changed type that names no type here: $(type_text(d))")
+        isempty(known) && return TypeChanges(changed, added, types, "a changed type that names no type here: $(type_definition_text(d))")
         union!(types, known)
         a === nothing || union!(supertypes, moved_supertypes(t, d.text, a.text))
     end
@@ -374,7 +374,7 @@ function reason(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
 end
 
 function shown(::Definitions, c::DefinitionChanges, ::Trace)
-    types = ShownRow[[row(type_text(d), "changed") for d in c.types.changed]; [row(type_text(d), "added") for d in c.types.added]]
+    types = ShownRow[[row(type_definition_text(d), "changed") for d in c.types.changed]; [row(type_definition_text(d), "added") for d in c.types.added]]
     isempty(c.types) || push!(types, row(string("which reach ", join(name_text.(sorted_names(c.types.names)), ", "))))
     return [Shown("types", types),
         Shown("readers", ShownRow[], [id => "reads a changed type or names one" for id in sort!(collect(c.touched.methods))],

@@ -9,19 +9,32 @@ struct Decision
 end
 
 """
+    SelectionScope
+
+How many test items a selection runs: none (`SCOPE_NONE`), some
+(`SCOPE_SOME`), or every one, for a change that the selection does not
+follow (`SCOPE_ALL`).
+"""
+@enum SelectionScope SCOPE_NONE SCOPE_SOME SCOPE_ALL
+
+# How the report of a selection writes each (`REPORT_FILE`).
+const SCOPE_VALUES = Dict(SCOPE_NONE => "none", SCOPE_SOME => "some", SCOPE_ALL => "all")
+
+"""
     Selection
 
-`scope` is `:none`, `:some` or `:all` (every test item runs, for `reason`);
-`decisions` has one decision for every test item, by name.
+How many test items run (`scope`), why every one does (`reason`, with
+`SCOPE_ALL`) or why none does (with `SCOPE_NONE`), and one decision for
+every test item, by name (`decisions`).
 """
 struct Selection
-    scope::Symbol
+    scope::SelectionScope
     reason::String
     decisions::Dict{String,Decision}
 end
 
 select_all(items::Vector{Item}, reason::String) =
-    Selection(:all, reason, Dict(i.name => Decision(true, reason) for i in items))
+    Selection(SCOPE_ALL, reason, Dict(i.name => Decision(true, reason) for i in items))
 
 """
     Changes
@@ -105,6 +118,6 @@ function select(trace::Trace, changes::Changes, items::Vector{Item})
         why = k === nothing ? "new test item" : why_runs(trace, changes, k)
         decisions[item.name] = Decision(!isempty(why), why)
     end
-    scope = any(d -> d.run, values(decisions)) ? :some : :none
-    return Selection(scope, scope === :none ? "nothing that the test items used changed" : "", decisions)
+    scope = any(d -> d.run, values(decisions)) ? SCOPE_SOME : SCOPE_NONE
+    return Selection(scope, scope == SCOPE_NONE ? "nothing that the test items used changed" : "", decisions)
 end

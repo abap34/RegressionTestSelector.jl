@@ -29,7 +29,7 @@ const REPORT_SKIP = "skip"
 
 function write_report(path::AbstractString, s::Selection, items::Vector{Item}, seconds::Float64)
     open(path, "w") do io
-        println(io, REPORT_SCOPE, '\t', s.scope, '\t', field(s.reason), '\t', seconds)
+        println(io, REPORT_SCOPE, '\t', SCOPE_VALUES[s.scope], '\t', field(s.reason), '\t', seconds)
         for item in items
             d = s.decisions[item.name]
             println(io, REPORT_ITEM, '\t', field(item.name), '\t', d.run ? REPORT_RUN : REPORT_SKIP, '\t', field(d.why))

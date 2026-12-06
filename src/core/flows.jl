@@ -79,26 +79,6 @@ function item_name(mod::Module)
     end
 end
 
-# Calls `f` with every data type of the type `T`, its parameters among them.
-function each_datatype(f::F, @nospecialize(T)) where {F}
-    if T isa DataType
-        f(T)
-        foreach(p -> each_datatype(f, p), T.parameters)
-    elseif T isa Union
-        each_datatype(f, T.a)
-        each_datatype(f, T.b)
-    elseif T isa UnionAll
-        each_datatype(f, T.var)
-        each_datatype(f, T.body)
-    elseif T isa TypeVar
-        each_datatype(f, T.lb)
-        each_datatype(f, T.ub)
-    elseif T isa Core.TypeofVararg
-        isdefined(T, :T) && each_datatype(f, T.T)
-    end
-    return
-end
-
 """
     Crossing
 
@@ -116,9 +96,13 @@ end
 
 Crossing() = Crossing(Method[], DataType[], GlobalRef[])
 
+# Adds the data types of the modules of test items that `T` is made of, its
+# parameters and the parts of the kinds of `Type{T}` among them (`any_datatype`).
 function note_types!(c::Crossing, @nospecialize(T))
-    each_datatype(T) do D
+    any_datatype(T) do D
         item_name(D.name.module) === nothing || D in c.types || push!(c.types, D)
+        foreach(p -> note_types!(c, p), D.parameters)
+        false
     end
     return c
 end
@@ -167,12 +151,8 @@ GlobalUses() = GlobalUses(Set{GlobalRef}(), Set{GlobalRef}())
 # By the convention of Julia, a function whose name ends so changes what it is given.
 const MUTATING_SUFFIX = '!'
 
-# The value of the constant global `ref`, or nothing.
-constant_value(ref::GlobalRef) =
-    isdefinedglobal(ref.mod, ref.name) && isconst(ref.mod, ref.name) ? getglobal(ref.mod, ref.name) : nothing
-
 # The module that the global `ref` is a constant binding of, or nothing.
-function module_of(ref::GlobalRef)
+function constant_module(ref::GlobalRef)
     v = constant_value(ref)
     return v isa Module ? v : nothing
 end
@@ -217,14 +197,14 @@ function global_uses!(u::GlobalUses, code::Core.CodeInfo)
                args[2].value isa Symbol
                 # `M.x`, of a module `M`.
                 obj = global_of(args[1])
-                mod = obj === nothing ? nothing : module_of(obj)
+                mod = obj === nothing ? nothing : constant_module(obj)
                 if mod !== nothing
                     result = GlobalRef(mod, args[2].value::Symbol)
                     push!(u.reads, result)
                 end
             elseif f !== nothing && f.name === :setglobal! && length(args) >= 3 && args[2] isa QuoteNode &&
                    args[2].value isa Symbol
-                mod = args[1] isa Module ? args[1] : (g = global_of(args[1]); g === nothing ? nothing : module_of(g))
+                mod = args[1] isa Module ? args[1] : (g = global_of(args[1]); g === nothing ? nothing : constant_module(g))
                 mod === nothing || push!(u.writes, GlobalRef(mod, args[2].value::Symbol))
             elseif f !== nothing && endswith(String(f.name), MUTATING_SUFFIX) && !isempty(args)
                 target = length(args) >= 2 && is_function(args[1]) ? args[2] : args[1]
@@ -328,17 +308,17 @@ end
 const ANONYMOUS_PREFIX = '#'
 const ANONYMOUS_TEXT = "an anonymous function"
 
-# A method for a person: its name and where it is, relative to the
-# directory `dir` (a real path) when it is under it.
-function method_text(m::Method, dir::AbstractString)
+# A method in a flow, for a person: its name and where it is, relative to
+# the directory `dir` (a real path) when it is under it.
+function flow_method_text(m::Method, dir::AbstractString)
     file = String(m.file)
     isfile(file) && inside(realpath(file), dir) && (file = relpath(realpath(file), dir))
     name = startswith(String(m.name), ANONYMOUS_PREFIX) ? ANONYMOUS_TEXT : String(m.name)
     return string(name, " at ", file, ":", m.line)
 end
 
-# A type of a test item for a person, by its name in the module of the test item.
-type_text(T::DataType) = startswith(String(T.name.name), ANONYMOUS_PREFIX) ? ANONYMOUS_TEXT :
+# A type of a test item in a flow, for a person, by its name in the module of the test item.
+flow_type_text(T::DataType) = startswith(String(T.name.name), ANONYMOUS_PREFIX) ? ANONYMOUS_TEXT :
     string("a value of type ", sprint(show, T; context=:module => T.name.module))
 
 """
@@ -385,11 +365,11 @@ function found_flows(w::ProcessWatch, items::Vector{Item}, modules::Vector{Modul
         to = item.name
         for m in u.crossing.methods
             from = item_name(m.module)
-            (from === nothing || from == to) || tell!(FLOW_CODE, from, to, method_text(m, dir))
+            (from === nothing || from == to) || tell!(FLOW_CODE, from, to, flow_method_text(m, dir))
         end
         for T in u.crossing.types
             from = item_name(T.name.module)
-            (from === nothing || from == to) || tell!(FLOW_VALUE, from, to, type_text(T))
+            (from === nothing || from == to) || tell!(FLOW_VALUE, from, to, flow_type_text(T))
         end
         for ref in sort!(collect(reads[k]); by=string)
             i = findlast(i -> ref in writes[i], 1:(k - 1))

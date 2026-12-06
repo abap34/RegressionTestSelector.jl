@@ -151,7 +151,7 @@ function global_names!(found::Meanings, ref::GlobalRef)
     owner === nothing && return
     query = named_query(owner)
     query === nothing || push!(found.queries, query)
-    value = constant_of(owner.mod, owner.name)
+    value = constant_value(owner)
     # A module is no global that a change of the package changes.
     value isa Module && return
     own_module(found.t, owner.mod) && !made_up(owner.name) && push!(found.refs, QualifiedName(owner))
@@ -168,7 +168,7 @@ function syntax_names!(found::Meanings, bindings, st::Base.Syntax)
     elseif st.head === :isdefined
         push!(found.queries, ISDEFINED_QUERY)
     elseif is_property(st)
-        mod = module_of(bindings, st.children[2])
+        mod = syntax_module(bindings, st.children[2])
         name = st.children[3]
         mod === nothing || name.head !== :symbol || global_names!(found, GlobalRef(mod, Symbol(name.value::String)))
     end
@@ -192,23 +192,21 @@ end
 is_property(st::Base.Syntax) = st.head === :call && length(st.children) == 3 && st.children[1].head === :top &&
     st.children[1].value == "getproperty"
 
-# The module that `st` is: a constant global, a value, or such a module's constant global.
-function module_of(bindings, st::Base.Syntax)
+# The module that the syntax `st` is: a constant global, a value, or such a module's constant global.
+function syntax_module(bindings, st::Base.Syntax)
     v = if st.head === :value
         st.value
     elseif st.head === :bindingid
         b = JuliaLowering.get_binding(bindings, st)
-        b.kind === :global && b.mod !== nothing ? constant_of(b.mod, Symbol(b.name)) : nothing
+        b.kind === :global && b.mod !== nothing ? constant_value(b.mod, Symbol(b.name)) : nothing
     elseif is_property(st) && st.children[3].head === :symbol
-        outer = module_of(bindings, st.children[2])
-        outer === nothing ? nothing : constant_of(outer, Symbol(st.children[3].value::String))
+        outer = syntax_module(bindings, st.children[2])
+        outer === nothing ? nothing : constant_value(outer, Symbol(st.children[3].value::String))
     else
         nothing
     end
     return v isa Module ? v : nothing
 end
-
-constant_of(mod::Module, name::Symbol) = isdefinedglobal(mod, name) && isconst(mod, name) ? getglobal(mod, name) : nothing
 
 # Whether recorded names (nothing: of code that could not be read, which
 # means every name) have one of `changed`.

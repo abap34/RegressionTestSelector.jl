@@ -80,7 +80,7 @@ function calls_base_alone(d::Definition, imported::Union{Nothing,Set{Symbol}})
         name === defined && return true
         startswith(String(name), '@') && return false
         (name in RUNS_OTHER_CODE || name in imported) && return false
-        return isdefinedglobal(Base, name) || isdefinedglobal(Core, name)
+        return any(m -> isdefinedglobal(m, name), BASE_AND_CORE)
     end
 end
 
