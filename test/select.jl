@@ -3,17 +3,16 @@
     # signature 1, after the snippet S, and passed; its code means `P.f`,
     # which it finds through `using P`, and `x` of its snippet.
     test_item(; noskip=false, body=:(@test f(x) == 1)) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block, body))
-    recorded(; passed=true, noskip=false) = R.RecordedItem("i", "t.jl", 1, noskip, R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0),
-        [1], [0], [0], [1], [:S], R.located_text(test_item().code))
-    function trace_with(r; refs=[Q(:P, :f)], implicit=[:f], known=true)
+    # What the code of the test item means: `P.f`, found through `using P`.
+    const MEANS_F = R.CodeNames([Q(:P, :f)], [:f], [(:P,)], R.Query[])
+    recorded(; passed=true, noskip=false, names=MEANS_F) = R.RecordedItem("i", "t.jl", 1, noskip,
+        R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], R.located_text(test_item().code), names)
+    function trace_with(r)
         items = r === nothing ? R.RecordedItem[] : [r]
         return R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, (:P,), [Q(:P, :T), Q(:P, :f)])],
             signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", [Q(:P, :T), Q(:P, :f)])],
             snippets=Dict(:S => "x = 1"), items,
-            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]],
-                    Union{Nothing,Vector{R.QualifiedName}}[refs for _ in items]),
-                R.Exports() => R.ExportsRecord(R.PublicName[], [implicit for _ in items], [[(:P,)] for _ in items],
-                    BitVector([known for _ in items]))))
+            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]]),))
     end
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
@@ -65,7 +64,7 @@ end
     @test why(exports([:f]; through=[Q(:P, :Inner, :f)])) == ""
     @test why(exports([:f]; through=R.QualifiedName[])) == ""
     # Code that could not be read means every name.
-    unknown = trace_with(recorded(); refs=nothing, implicit=Symbol[], known=false)
+    unknown = trace_with(recorded(names=R.unknown_names(R.ModulePath[(:P,)])))
     @test why(definitions(types=Set([Q(:P, :g)])); trace=unknown) == "its code names a name that a changed type or constant reaches"
     @test why(exports([:x]); trace=unknown) == "its code could not be read, and the export of a module that it uses changed: P.x"
     @test why(exports([:x]; through=[Q(:Other, :x)]); trace=unknown) == ""
@@ -79,13 +78,11 @@ end
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a", "b")]
     # Directly, and for a change that the selection does not follow, also
     # where nothing else changed.
-    for s in (R.select_all(items, "because"), R.select(trace_with(recorded()), R.unfollowed("because"), items))
+    for s in (R.select_all(items, "because"), R.select(trace_with(recorded()), R.RunAll("because"), items))
         @test s.scope === R.SCOPE_ALL && s.reason == "because"
         @test all(d -> d.run && d.why == "because", values(s.decisions))
         @test sort!(collect(keys(s.decisions))) == ["a", "b"]
     end
-    u = R.unfollowed("because")
-    @test u.reason == "because" && isempty(u.found) && R.changed(u, R.Dispatch()) === nothing
     # Without a reason, the same test items are decided one by one: new ones.
     @test R.select(trace_with(nothing), R.Changes(), items).scope === R.SCOPE_SOME
 end

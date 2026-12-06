@@ -19,6 +19,8 @@ end
 
 record(::Environment, run) = EnvironmentRecord(julia_version(), environment(run.target, run.before))
 
+record_type(::Environment) = EnvironmentRecord
+
 julia_version() = string(VERSION, " ", Base.GIT_VERSION_INFO.commit_short)
 
 # A package of the environment, as a recording writes it (`PACKAGE_ROW`):
@@ -62,8 +64,7 @@ end
 # -------------------------------------------------------------------- the changes
 
 function change(::Environment, ctx::Comparison)
-    e = recorded(ctx.trace, Environment())::EnvironmentRecord
+    e = recorded(ctx.trace, Environment())
     e.julia == julia_version() || return RunAll("another Julia: $(e.julia) was recorded")
-    environment = environment_change(e.packages, ctx.t)
-    return environment === nothing ? nothing : RunAll("another environment: $environment")
+    return environment_change(e.packages, ctx.t)
 end

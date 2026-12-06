@@ -100,9 +100,9 @@ What a recording run found, which each handler keeps what it needs of
 tests began, what the recording assumed, the definitions of the package
 that are not methods and what the names of its top-level code meant (read
 when the tests began), the methods of the package (`methods`, by the index
-of the recording), the test items and what each reached (`uses`), what the
-code of each means (`CodeNames`), and the recorded methods and call
-signatures that the code that ran when the package loaded may have run.
+of the recording), the test items and what each reached (`uses`), and the
+recorded methods and call signatures that the code that ran when the
+package loaded may have run.
 """
 struct RecordedRun
     target::Target
@@ -113,7 +113,6 @@ struct RecordedRun
     methods::Vector{Method}
     items::Vector{Item}
     uses::Vector{Uses}
-    meanings::Vector{CodeNames}
     loaded_methods::Vector{Int}
     loaded_calls::Vector{Int}
 end
@@ -137,7 +136,7 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
     recorded = timed("digesting the methods") do
         RecordedMethod[RecordedMethod(method_key(names, m), get(() -> method_digest(names, m), r.digests, m),
-                           String(m.file), m.line, fullname(m.module), type_names(t, m.sig), own_callee(t, m.sig))
+                           String(m.file), m.line, fullname(m.module), type_names(t, m.sig), own_callee(t, m.sig), m.name)
                        for m in methods]
     end
     # Each type is named once; two types with the same text are one signature.
@@ -156,12 +155,12 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     meanings = timed(() -> [code_names(t, m, item) for (item, m) in zip(items, r.modules)],
         "resolving the names of the code of the test items")
     recorded_items = RecordedItem[]
-    for (item, outcome, u, s, body) in zip(items, outcomes, uses, sigs, bodies)
+    for (item, outcome, u, s, body, meaning) in zip(items, outcomes, uses, sigs, bodies, meanings)
         # The methods by id, each with how the edges first reached it.
         reached = sort!([id[m] => r for (m, r) in u.methods if haskey(id, m)]; by=first)
         parents = Int[r.from === nothing ? 0 : get(id, r.from, 0) for (_, r) in reached]
         push!(recorded_items, RecordedItem(item.name, item.file, item.line, item.noskip, outcome, first.(reached),
-            parents, Int[r.through for (_, r) in reached], s, item.setup, body))
+            parents, Int[r.through for (_, r) in reached], s, item.setup, body, meaning))
     end
     loaded = timed("finding what ran when the package loaded") do
         # Assuming workloads, the compiled code is what loading the package
@@ -174,7 +173,7 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     id_of_key = Dict(m.key => i for (i, m) in enumerate(recorded))
     loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
     loaded_calls = sort!(unique!(Int[recorded_signature_id(s) for s in loaded.signatures]))
-    run = RecordedRun(t, r.before, r.assume, r.definitions, r.bindings, methods, items, uses, meanings, loaded_methods,
+    run = RecordedRun(t, r.before, r.assume, r.definitions, r.bindings, methods, items, uses, loaded_methods,
         loaded_calls)
     records = timed(() -> Any[record(h, run) for h in HANDLERS], "keeping what the handlers need")
     return Trace(r.assume, recorded, signatures, snippets, recorded_items, extension_digests(t), timing, records)

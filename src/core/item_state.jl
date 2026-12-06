@@ -42,6 +42,8 @@ function change(::ItemState, ctx::Comparison)
     return ItemChanges(reasons, rows)
 end
 
+change_type(::ItemState) = ItemChanges
+
 reason(::ItemState, c::ItemChanges, ::Trace, k::Int) = get(c.reasons, k, nothing)
 
 item_rows(::ItemState, c::ItemChanges, ::Trace, k::Int) = get(c.rows, k, ShownRow[])

@@ -24,7 +24,7 @@ end
 # -------------------------------------------------------------------- the changes
 
 function change(::Piracy, ctx::Comparison)
-    dispatch = changed(ctx, Dispatch())::DispatchChanges
+    dispatch = changed(ctx, Dispatch())
     for (key, m) in dispatch.methods.added
         always_involved(ctx.t, m.sig) ||
             return RunAll("a method that can be called without a type of the package was added: " * call_text(key))

@@ -31,12 +31,20 @@ end
 # ------------------------------------------------------------------ recording
 
 """
-    record(h, run) -> Any
+    record(h, run) -> record_type(h)
 
 What the handler `h` keeps of the recorded run `run` (`RecordedRun`), or
 nothing when it keeps nothing.
 """
 record(::Handler, _) = nothing
+
+"""
+    record_type(h) -> Type
+
+What `h` keeps of the recorded run (`record`): `Nothing` for a handler that
+keeps nothing.
+"""
+record_type(::Handler) = Nothing
 
 """
     handler_tag(h) -> Union{Nothing,String}
@@ -87,7 +95,7 @@ Comparison(trace::Trace, t::Target, items::Vector{Item}) = Comparison(trace, t, 
     with_type_names(t, package_sources(t, trace.assume).definitions), Names(t), Any[])
 
 """
-    change(h, ctx) -> Any
+    change(h, ctx) -> Union{change_type(h),RunAll}
 
 What changed for the handler `h` since the recording (`Comparison`):
 nothing, a change of its own, or `RunAll`.
@@ -95,14 +103,22 @@ nothing, a change of its own, or `RunAll`.
 function change end
 
 """
-    changed(ctx, h) -> Any
+    change_type(h) -> Type
+
+What `h` finds changed (`change`) when it does not run every test item:
+`Nothing` for a handler whose changes all run every test item.
+"""
+change_type(::Handler) = Nothing
+
+"""
+    changed(ctx, h) -> change_type(h)
 
 What the handler `h`, which comes before in `HANDLERS`, found (`change`).
 """
 function changed(ctx::Comparison, h::Handler)
     i = handler_index(h)
     i <= length(ctx.found) || error("$(nameof(typeof(h))) is asked before it found its change")
-    return ctx.found[i]
+    return ctx.found[i]::change_type(h)
 end
 
 """
@@ -170,8 +186,8 @@ item_rows(::Handler, _, ::Trace, ::Int) = ShownRow[]
 handler_index(h::Handler) = something(findfirst(==(h), HANDLERS))
 
 """
-    recorded(trace, h) -> Any
+    recorded(trace, h) -> record_type(h)
 
 What the handler `h` kept of the recorded run (`record`).
 """
-recorded(trace::Trace, h::Handler) = trace.records[handler_index(h)]
+recorded(trace::Trace, h::Handler) = trace.records[handler_index(h)]::record_type(h)

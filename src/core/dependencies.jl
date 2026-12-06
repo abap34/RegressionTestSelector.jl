@@ -124,15 +124,20 @@ function changed_dependency(recorded::Dependency, now::Dependency)
 end
 
 """
-    environment_change(recorded, t) -> Union{Nothing,String}
+    environment_change(recorded, t) -> Union{Nothing,RunAll}
 
-Why the environment of the tests is not the one that was recorded
-(`recorded`), or nothing: a package that the tests loaded before the test
+Every test item runs when the environment of the tests is not the one that
+was recorded (`recorded`): a package that the tests loaded before the test
 items is no longer loaded, or another one is; or a package of the recording,
-whoever loaded it, is of another version or its code changed.  It is asked
-before the test items run, when the packages that they load are not loaded.
+whoever loaded it, is of another version or its code changed.  Else
+nothing.  It is asked before the test items run, when the packages that
+they load are not loaded.
 """
-function environment_change(recorded::Vector{Dependency}, t::Target)
+environment_change(recorded::Vector{Dependency}, t::Target) =
+    (why = environment_difference(recorded, t); why === nothing ? nothing : RunAll("another environment: $why"))
+
+# Why the environment of the tests is not the one that was recorded, or nothing (`environment_change`).
+function environment_difference(recorded::Vector{Dependency}, t::Target)
     now = Dict(d.id => d for d in environment(t))
     for r in recorded
         d = get(now, r.id, nothing)

@@ -10,7 +10,7 @@
     QueryClass
 
 What a question asks about, which says what changes its answer
-(`asked_why`): every method (`WHOLE_TABLE`: any method added or gone);
+(`reason` of `Reflection`): every method (`WHOLE_TABLE`: any method added or gone);
 the methods of a function for some types (`SOME_METHODS`: a method added
 or gone that names a type or function that the test item names or calls
 with); the names of a module (`MODULE_NAMES`: an export that changed);

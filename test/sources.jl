@@ -28,7 +28,7 @@ end
     @test k("const C = 1") == R.OTHER_KIND
     @test k("global g = 1") == R.OTHER_KIND
     @test k("include(\"other.jl\")") == R.OTHER_KIND
-    # A macro is a method, followed by its code (`macro_reason`).
+    # A macro is a method, followed by its code (`macro_change`).
     @test isempty(kinds("macro m(x)\n    x\nend"))
     @test k("for T in (:A, :B)\n    @eval f(::Val{\$T}) = 1\nend") == R.OTHER_KIND
     @test k("__init__() = nothing; push!(LOAD_PATH, \"x\")") == R.OTHER_KIND

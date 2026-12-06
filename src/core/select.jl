@@ -40,12 +40,10 @@ select_all(items::Vector{Item}, reason::String) =
     Changes
 
 What each of `HANDLERS` found changed since the recording (`found`, in
-their order; nothing where one found nothing).  `reason` is set, and
-`found` is empty, when a change is one that the selection does not follow:
-every test item runs (`unfollowed`).
+their order; nothing where one found nothing), when no change is one that
+the selection does not follow (`RunAll`).
 """
 struct Changes
-    reason::Union{Nothing,String}
     found::Vector{Any}
 end
 
@@ -57,22 +55,15 @@ handlers found nothing.
 """
 function Changes(found::Pair{<:Handler}...)
     by_handler = Dict{Handler,Any}(found)
-    return Changes(nothing, Any[get(by_handler, h, nothing) for h in HANDLERS])
+    return Changes(Any[get(by_handler, h, nothing) for h in HANDLERS])
 end
 
 """
-    unfollowed(reason) -> Changes
-
-A change that the selection does not follow, for `reason`: every test item runs.
-"""
-unfollowed(reason::String) = Changes(reason, Any[])
-
-"""
-    changed(c, h) -> Any
+    changed(c, h) -> Union{Nothing,change_type(h)}
 
 What the handler `h` found changed (`change`), or nothing.
 """
-changed(c::Changes, h::Handler) = isempty(c.found) ? nothing : c.found[handler_index(h)]
+changed(c::Changes, h::Handler) = c.found[handler_index(h)]::Union{Nothing,change_type(h)}
 
 # Why the `k`th recorded test item runs, or "": the first reason that a handler gives.
 function why_runs(trace::Trace, c::Changes, k::Int)
@@ -85,21 +76,21 @@ function why_runs(trace::Trace, c::Changes, k::Int)
 end
 
 """
-    changes_since(trace, t, items) -> Changes
+    changes_since(trace, t, items) -> Union{Changes,RunAll}
 
 What changed in the package as it is loaded now, and in the test items
 declared now (`items`), since the recording `trace`: what each of
-`HANDLERS` finds, in order (`Comparison`).  When a change is one that the
-selection does not follow, only why (`unfollowed`).
+`HANDLERS` finds, in order (`Comparison`).  The first change that the
+selection does not follow ends it (`RunAll`).
 """
 function changes_since(trace::Trace, t::Target, items::Vector{Item})
     ctx = Comparison(trace, t, items)
     for h in HANDLERS
         found = change(h, ctx)
-        found isa RunAll && return unfollowed(found.reason)
+        found isa RunAll && return found
         push!(ctx.found, found)
     end
-    return Changes(nothing, ctx.found)
+    return Changes(ctx.found)
 end
 
 """
@@ -107,10 +98,11 @@ end
 
 Which of `items` a run of the package as it is loaded now has to run, given
 the recording `trace` and what changed since it (`changes_since`): every
-one, when a change is one that the selection does not follow.
+one, when a change is one that the selection does not follow (`RunAll`).
 """
+select(::Trace, changes::RunAll, items::Vector{Item}) = select_all(items, changes.reason)
+
 function select(trace::Trace, changes::Changes, items::Vector{Item})
-    changes.reason === nothing || return select_all(items, changes.reason)
     recorded = Dict(r.name => k for (k, r) in enumerate(trace.items))
     decisions = Dict{String,Decision}()
     for item in items

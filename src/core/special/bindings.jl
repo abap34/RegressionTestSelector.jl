@@ -20,6 +20,8 @@ end
 
 record(::Bindings, run) = run.bindings
 
+record_type(::Bindings) = Vector{Binding}
+
 """
     bindings(t, names) -> Vector{Binding}
 
@@ -36,19 +38,19 @@ function bindings(t::Target, names)
 end
 
 """
-    changed_binding(trace, t) -> Union{Nothing,String}
+    changed_binding(trace, t) -> Union{Nothing,RunAll}
 
-The first recorded binding that means another global now (`binding_meaning`),
-described, or nothing.
+Every test item runs when a recorded binding means another global now
+(`binding_meaning`), for the first such one; else nothing.
 """
 function changed_binding(trace::Trace, t::Target)
     modules = Dict(fullname(m) => m for m in own_modules(t))
-    for b in recorded(trace, Bindings())::Vector{Binding}
+    for b in recorded(trace, Bindings())
         mod = get(modules, b.mod, nothing)
         now = mod === nothing ? UNDEFINED_BINDING : binding_meaning(GlobalRef(mod, b.name))
         now == b.owner && continue
-        return string(name_text(QualifiedName(b.mod, b.name)), " meant ", meaning_text(b.owner), " and means ",
-            meaning_text(now), " now")
+        return RunAll(string("a name of the package means something else: ", name_text(QualifiedName(b.mod, b.name)),
+            " meant ", meaning_text(b.owner), " and means ", meaning_text(now), " now"))
     end
     return nothing
 end
@@ -74,7 +76,4 @@ from_rows(::Bindings, rows::Vector{Vector{String}}, _) =
 
 # -------------------------------------------------------------------- the changes
 
-function change(::Bindings, ctx::Comparison)
-    binding = changed_binding(ctx.trace, ctx.t)
-    return binding === nothing ? nothing : RunAll("a name of the package means something else: $binding")
-end
+change(::Bindings, ctx::Comparison) = changed_binding(ctx.trace, ctx.t)

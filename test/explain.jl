@@ -5,20 +5,20 @@
     items = [R.Item("a", "/p/test/runtests.jl", 2, Symbol[], false, :(@test f(x) == 1)),
         R.Item("b", "/p/test/runtests.jl", 5, Symbol[], false, :(@test g() == 1))]
     # Each of its methods reached from its run, unless `parents` and `through` say otherwise.
-    recorded_item(item, outcome, methods, signatures; parents=zeros(Int, length(methods)), through=parents .* 0) =
+    recorded_item(item, outcome, methods, signatures; parents=zeros(Int, length(methods)), through=parents .* 0,
+                  names=R.CodeNames()) =
         R.RecordedItem(item.name, item.file, item.line, false, outcome, methods, parents, through, signatures,
-            item.setup, R.located_text(item.code))
+            item.setup, R.located_text(item.code), names)
     julia(version) = R.Environment() => R.EnvironmentRecord(version, R.Dependency[])
     const TRACE = R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3),
             R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4)],
         signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")],
-        items=[recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1]),
+        items=[recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1];
+                names=R.CodeNames([Q(:P, :T), Q(:P, :f)], [:f, :x], [(:P,)], R.Query[])),
             recorded_item(items[2], R.Outcome(1, 0, 0, 0, 0.25), [2], Int[])],
         records=(julia("1.15"),
             R.Definitions() => R.DefinitionsRecord(R.Definition[],
-                Union{Nothing,Vector{R.QualifiedName}}[R.QualifiedName[], R.QualifiedName[]],
-                Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :T), Q(:P, :f)], R.QualifiedName[]]),
-            R.Exports() => R.ExportsRecord(R.PublicName[], [[:f, :x], Symbol[]], [[(:P,)], R.ModulePath[]], trues(2))))
+                Union{Nothing,Vector{R.QualifiedName}}[R.QualifiedName[], R.QualifiedName[]])))
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
     # What `Dispatch` finds when the recorded methods `changed` changed; P is
@@ -203,7 +203,7 @@ end
 @testitem "an explanation of a change that runs every test item says why" setup=[Package, Explained] begin
     t = R.Target(RegressionTestSelector)
     reason = "a definition that is not a method changed: src/P.jl: const C = 2"
-    changes = R.unfollowed(reason)
+    changes = R.RunAll(reason)
     lines = lines_of(R.explain, TRACE, items, changes, R.select(TRACE, changes, items))
     @test lines[1] == "What changed since the recording"
     @test occursin(Regex("^    reason    ▸ \\Q$reason\\E  not followed\$"), lines[2])

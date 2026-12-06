@@ -382,7 +382,7 @@ function Base.show(io::IO, ::MIME"text/plain", trace::Trace)
     layout = Layout(trace)
     failed = count(r -> !passed(r.outcome), trace.items)
     printstyled(io, "A recording of ", length(trace.items), " test items, by Julia ",
-        (recorded(trace, Environment())::EnvironmentRecord).julia; bold=true)
+        recorded(trace, Environment()).julia; bold=true)
     for (ok, n) in ((true, length(trace.items) - failed), (false, failed))
         n == 0 && continue
         print(io, "  ")
@@ -449,12 +449,19 @@ methods of the package that it reached and its calls that involve the
 package, marked where a change reaches them.  For a change that the
 selection does not follow, why every test item runs.
 """
-function explain(io::IO, trace::Trace, items::Vector{Item}, changes::Changes, s::Selection)
+function explain(io::IO, trace::Trace, items::Vector{Item}, changes::Union{Changes,RunAll}, s::Selection)
     layout = Layout(trace)
     isempty(trace.assume) ||
         print_row(io, layout, "assumed", string(assumptions_text(trace.assume), " (", ENV_ASSUME, " of the recording)"))
     heading(io, "What changed since the recording")
-    changes.reason === nothing || return print_unfollowed(io, layout, changes.reason, items)
+    explain_changes(io, layout, trace, items, changes, s)
+    return
+end
+
+explain_changes(io::IO, layout::Layout, ::Trace, items::Vector{Item}, changes::RunAll, ::Selection) =
+    print_unfollowed(io, layout, changes.reason, items)
+
+function explain_changes(io::IO, layout::Layout, trace::Trace, items::Vector{Item}, changes::Changes, s::Selection)
     notes = Notes(trace, changes)
     print_changes(io, layout, trace, changes)
     recorded = Dict(r.name => k for (k, r) in enumerate(trace.items))

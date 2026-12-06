@@ -24,6 +24,8 @@ end
 
 record(::LoadTime, run) = LoadRecord(run.loaded_methods, run.loaded_calls, dependents(run.target))
 
+record_type(::LoadTime) = LoadRecord
+
 """
     extensions_with_load_code(t, now) -> Vector{String}
 
@@ -98,9 +100,9 @@ end
 
 function change(::LoadTime, ctx::Comparison)
     trace = ctx.trace
-    loaded = recorded(trace, LoadTime())::LoadRecord
-    definitions = changed(ctx, Definitions())::DefinitionChanges
-    dispatch = changed(ctx, Dispatch())::DispatchChanges
+    loaded = recorded(trace, LoadTime())
+    definitions = changed(ctx, Definitions())
+    dispatch = changed(ctx, Dispatch())
     methods = dispatch.methods
     for id in loaded.methods
         (id in methods.changed || id in definitions.touched.methods) || continue
@@ -122,6 +124,8 @@ function change(::LoadTime, ctx::Comparison)
     extensions = extensions_with_load_code(ctx.t, ctx.now)
     return isempty(extensions) ? nothing : LoadChanges(extensions)
 end
+
+change_type(::LoadTime) = Union{Nothing,LoadChanges}
 
 function reason(::LoadTime, c::LoadChanges, trace::Trace, k::Int)
     for id in trace.items[k].methods

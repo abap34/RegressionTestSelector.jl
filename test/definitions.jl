@@ -97,7 +97,7 @@ end
     @test R.computed_constants!(names, t, [other("const TRACE_VERSION = \"Changed\"", [:TRACE_VERSION])]) === nothing
     @test names == changed()
     # Code that uses it and is not a constant: a reason to run every test item.
-    @test R.computed_constants!(changed(), t, [other("register(Changed)", [:Changed, :register])]) isa String
+    @test R.computed_constants!(changed(), t, [other("register(Changed)", [:Changed, :register])]) isa R.RunAll
 end
 
 @testitem "the names whose export changed" setup=[Package] begin

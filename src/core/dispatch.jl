@@ -114,6 +114,8 @@ function change(::Dispatch, ctx::Comparison)
     return DispatchChanges(methods, by_key, pending, reached_signatures(trace, reader, methods.added), reader, ctx.names)
 end
 
+change_type(::Dispatch) = DispatchChanges
+
 function reason(::Dispatch, c::DispatchChanges, trace::Trace, k::Int)
     r = trace.items[k]
     i = findfirst(in(c.methods.changed), r.methods)

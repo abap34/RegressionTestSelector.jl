@@ -38,23 +38,12 @@ function public_names(t::Target)
     return sort!(out; by=p -> (p.mod, p.name))
 end
 
-"""
-    ExportsRecord
+# What a recording keeps: the names that the modules of the package exported
+# or declared public (`public_names`).  What the code of each test item finds
+# through `using` is its own (`CodeNames`).
+record(::Exports, run) = public_names(run.target)
 
-The names that the modules of the package exported or declared public
-(`public_names`), and for each recorded test item, by index: what its code
-finds through `using`, the modules of the package that its module used
-(`CodeNames`), and whether its code could be read at all.
-"""
-struct ExportsRecord
-    public::Vector{PublicName}
-    implicit::Vector{Vector{Symbol}}
-    used::Vector{Vector{ModulePath}}
-    known::BitVector
-end
-
-record(::Exports, run) = ExportsRecord(public_names(run.target), [n.implicit for n in run.meanings],
-    [n.used for n in run.meanings], BitVector([n.refs !== nothing for n in run.meanings]))
+record_type(::Exports) = Vector{PublicName}
 
 # -------------------------------------------------------------------- the changes
 
@@ -116,25 +105,26 @@ struct ExportChanges
 end
 
 function change(::Exports, ctx::Comparison)
-    before = (recorded(ctx.trace, Exports())::ExportsRecord).public
+    before = recorded(ctx.trace, Exports())
     now = public_names(ctx.t)
     exported = changed_public_names(before, now)
     isempty(exported) && return nothing
     return ExportChanges(exported, changed_through_using(before, now), exports_alias(ctx.t, exported))
 end
 
-# The names that `using` brings in differently that the `k`th recorded test
-# item may find: of a module that its module used, by a name that its code
-# finds through `using`, or by any name when its code could not be read.
-function found_through_using(c::ExportChanges, e::ExportsRecord, k::Int)
-    return QualifiedName[q for q in c.through_using if q.path in e.used[k] && (!e.known[k] || q.name in e.implicit[k])]
-end
+change_type(::Exports) = Union{Nothing,ExportChanges}
+
+# The names that `using` brings in differently that a test item whose code
+# means `n` may find: of a module that its module used, by a name that its
+# code finds through `using`, or by any name when its code could not be read.
+found_through_using(c::ExportChanges, n::CodeNames) =
+    QualifiedName[q for q in c.through_using if q.path in n.used && (!known(n) || q.name in n.implicit)]
 
 function reason(::Exports, c::ExportChanges, trace::Trace, k::Int)
-    e = recorded(trace, Exports())::ExportsRecord
-    found = found_through_using(c, e, k)
+    n = trace.items[k].names
+    found = found_through_using(c, n)
     isempty(found) && return nothing
-    e.known[k] || return string("its code could not be read, and the export of a module that it uses changed: ",
+    known(n) || return string("its code could not be read, and the export of a module that it uses changed: ",
         name_text(first(found)))
     return string("its code finds ", name_text(first(found)), " through `using`, whose export changed")
 end
@@ -143,39 +133,21 @@ shown(::Exports, c::ExportChanges, ::Trace) =
     [Shown("exports", ShownRow[row(String(name), "its export changed") for name in c.exported])]
 
 function item_rows(::Exports, c::ExportChanges, trace::Trace, k::Int)
-    e = recorded(trace, Exports())::ExportsRecord
-    e.known[k] || return ShownRow[]
-    found = found_through_using(c, e, k)
+    n = trace.items[k].names
+    known(n) || return ShownRow[]
+    found = found_through_using(c, n)
     return isempty(found) ? ShownRow[] : [row(string("finds ", join(name_text.(found), ", ")), "through `using`, whose export changed")]
 end
 
 # ------------------------------------------------------------------- the rows
 
 const EXPORTS_TAG = "U"
-const PUBLIC_ROW = "public"
-const IMPLICIT_ROW = "implicit"
-const USED_ROW = "used"
-const UNKNOWN_ROW = "unknown"
 
 handler_tag(::Exports) = EXPORTS_TAG
 
-function rows(::Exports, e::ExportsRecord)
-    out = Vector{String}[[PUBLIC_ROW, path_field(p.mod), field(String(p.name)), string(p.exported), meaning_fields(p.meaning)...]
-                         for p in e.public]
-    append!(out, [[IMPLICIT_ROW, string(k), list_field(names)] for (k, names) in enumerate(e.implicit) if !isempty(names)])
-    append!(out, [[USED_ROW, string(k), path_field(path)] for (k, paths) in enumerate(e.used) for path in paths])
-    append!(out, [[UNKNOWN_ROW, string(k)] for k in eachindex(e.known) if !e.known[k]])
-    return out
-end
+rows(::Exports, public::Vector{PublicName}) =
+    Vector{String}[[path_field(p.mod), field(String(p.name)), string(p.exported), meaning_fields(p.meaning)...] for p in public]
 
-function from_rows(::Exports, rows::Vector{Vector{String}}, trace)
-    e = ExportsRecord(PublicName[], [Symbol[] for _ in trace.items], [ModulePath[] for _ in trace.items], trues(length(trace.items)))
-    for f in rows
-        f[1] == PUBLIC_ROW && push!(e.public, PublicName(read_path_field(f[2]), Symbol(unfield(f[3])), parse(Bool, f[4]),
-            read_meaning(f[5], f[6])))
-        f[1] == IMPLICIT_ROW && (e.implicit[parse(Int, f[2])] = Symbol.(read_list_field(f[3])))
-        f[1] == USED_ROW && push!(e.used[parse(Int, f[2])], read_path_field(f[3]))
-        f[1] == UNKNOWN_ROW && (e.known[parse(Int, f[2])] = false)
-    end
-    return e
-end
+from_rows(::Exports, rows::Vector{Vector{String}}, _) =
+    PublicName[PublicName(read_path_field(f[1]), Symbol(unfield(f[2])), parse(Bool, f[3]), read_meaning(f[4], f[5]))
+               for f in rows]

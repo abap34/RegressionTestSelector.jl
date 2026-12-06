@@ -27,14 +27,19 @@ end
         R.Definition(R.EXPORT_KIND, "src/a.jl", (:A,), R.NO_NAME, "export T"),
         R.Definition(R.OTHER_KIND, "src/a.jl", (:A,), :B, "module B")]
     bindings = [R.Binding((:Pkg,), :sqrt, Q(:Base, :sqrt)), R.Binding((:Pkg, :A), :x, R.AMBIGUOUS_BINDING)]
-    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, (:Pkg, :Inner), [Q(:Pkg, :T), Q(:Pkg, :f)]),
+    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, (:Pkg, :Inner), [Q(:Pkg, :T), Q(:Pkg, :f)],
+            false, :f),
         R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10),
-        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, (:Pkg,), R.QualifiedName[], true)]
+        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, (:Pkg,), R.QualifiedName[], true,
+            Symbol("@m"))]
     signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}", [Q(:Pkg, :T), Q(:Pkg, :f)]),
         R.RecordedSignature(R.CONSTRUCTOR, "Type{Pkg.T}", "Tuple{Type{Pkg.T}, Int64}")]
     items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
-            [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true"),
-        R.RecordedItem("noskip", "test/b.jl", 1, true, R.Outcome(0, 0, 1, 0, 1.5), Int[], Int[], Int[], Int[], Symbol[], "")]
+            [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true",
+            R.CodeNames([Q(:Pkg, :T), Q(:Pkg, :f)], [:f, Symbol("a b")], [(:Pkg,), (:Pkg, :A)],
+                [R.Query(R.MODULE_NAMES, Q(:Base, :names))])),
+        R.RecordedItem("noskip", "test/b.jl", 1, true, R.Outcome(0, 0, 1, 0, 1.5), Int[], Int[], Int[], Int[], Symbol[], "",
+            R.unknown_names(R.ModulePath[]))]
     environment = R.EnvironmentRecord("1.15.0-DEV abc", [
         R.Dependency(Base.PkgId(Base.UUID("9a3f8284-a2c9-5f02-9a11-845980a1fd5c"), "Random"), "1.11.0", R.STDLIB_CODE,
             R.LOADED_BY_TESTS),
@@ -43,13 +48,10 @@ end
             R.FILES_CODE * "ab12", R.LOADED_BY_ITEMS)])
     kept = (R.Environment() => environment, R.Bindings() => bindings,
         R.Definitions() => R.DefinitionsRecord(definitions,
-            Union{Nothing,Vector{R.QualifiedName}}[[Q(:Pkg, :C), Q(:Pkg, :T)], nothing, R.QualifiedName[]],
-            Union{Nothing,Vector{R.QualifiedName}}[[Q(:Pkg, :T), Q(:Pkg, :f)], nothing]),
+            Union{Nothing,Vector{R.QualifiedName}}[[Q(:Pkg, :C), Q(:Pkg, :T)], nothing, R.QualifiedName[]]),
         R.LoadTime() => R.LoadRecord([2], [1], ["Extra Pkg", "Other"]),
-        R.Macros() => ["f", "g", "@m"],
-        R.Exports() => R.ExportsRecord([R.PublicName((:Pkg,), :f, true, Q(:Pkg, :Inner, :f)),
-                R.PublicName((:Pkg, :A), Symbol("a b"), false, R.UNDEFINED_BINDING), R.PublicName((:Pkg,), :g, true, R.AMBIGUOUS_BINDING)],
-            [[:f, Symbol("a b")], Symbol[]], [[(:Pkg,), (:Pkg, :A)], R.ModulePath[]], BitVector([true, false])),
+        R.Exports() => [R.PublicName((:Pkg,), :f, true, Q(:Pkg, :Inner, :f)),
+            R.PublicName((:Pkg, :A), Symbol("a b"), false, R.UNDEFINED_BINDING), R.PublicName((:Pkg,), :g, true, R.AMBIGUOUS_BINDING)],
         R.Reflection() => [[R.Query(R.MODULE_NAMES, Q(:Base, :names)), R.Query(R.MODULE_NAMES, nothing),
                 R.Query(R.SOME_METHODS, Q(:Base, :which), :jl_gf_invoke_lookup)],
             R.Query[]])
@@ -61,8 +63,8 @@ end
         @test !isfile(path * ".partial")
         back = R.read_trace(path)
         @test back.assume == (R.ASSUME_WORKLOADS,)
-        @test [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee) for m in back.methods] ==
-              [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee) for m in methods]
+        @test [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee, m.name) for m in back.methods] ==
+              [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee, m.name) for m in methods]
         @test [(s.kind, s.callee, s.text, s.names) for s in back.signatures] ==
               [(s.kind, s.callee, s.text, s.names) for s in signatures]
         @test back.snippets == t.snippets
@@ -70,6 +72,9 @@ end
                for i in back.items] ==
               [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body)
                for i in items]
+        @test [(i.names.refs, i.names.implicit, i.names.used, i.names.queries) for i in back.items] ==
+              [(i.names.refs, i.names.implicit, i.names.used, i.names.queries) for i in items]
+        @test R.is_macro(back, 3) && !R.is_macro(back, 1)
         @test back.extensions == t.extensions
         @test back.timing == t.timing
         # What each handler kept.
@@ -79,16 +84,13 @@ end
         d = R.recorded(back, R.Definitions())
         @test [(x.kind, x.file, x.mod, x.name, x.text, x.qualified) for x in d.definitions] ==
               [(x.kind, x.file, x.mod, x.name, x.text, x.qualified) for x in definitions]
-        @test d.method_refs == last(kept[3]).method_refs && d.item_refs == last(kept[3]).item_refs
+        @test d.method_refs == last(kept[3]).method_refs
         l = R.recorded(back, R.LoadTime())
         @test (l.methods, l.calls, l.dependents) == ([2], [1], ["Extra Pkg", "Other"])
-        @test R.recorded(back, R.Macros()) == ["f", "g", "@m"]
-        x = R.recorded(back, R.Exports())
-        @test x.implicit == [[:f, Symbol("a b")], Symbol[]] && x.known == BitVector([true, false])
-        @test x.public == last(kept[6]).public && x.used == [[(:Pkg,), (:Pkg, :A)], R.ModulePath[]]
-        @test R.recorded(back, R.Reflection()) == last(kept[7])
+        @test R.recorded(back, R.Exports()) == last(kept[5])
+        @test R.recorded(back, R.Reflection()) == last(kept[6])
         # The handlers that keep nothing.
-        @test R.recorded(back, R.Dispatch()) === nothing && R.recorded(back, R.ItemState()) === nothing
+        @test all(h -> R.recorded(back, h) === nothing, (R.Dispatch(), R.ItemState(), R.Macros(), R.Piracy()))
         @test R.trace_version(path) == R.TRACE_VERSION
         @test R.trace_assumptions(path) == (R.ASSUME_WORKLOADS,)
     end
@@ -112,4 +114,12 @@ end
     @test R.item_code(Dict(:A => "a = 1", :B => "b = 2"), [:B, :A], "body") == "b = 2\na = 1\nbody"
     @test R.item_code(Dict(:A => "a = 1"), [:A, :Missing], "body") == "a = 1\n\nbody"
     @test R.item_code(Dict{Symbol,String}(), Symbol[], "body") == "body"
+end
+
+@testitem "the records of the handlers and of the trace have distinct tags" setup=[Package] begin
+    kept = filter(h -> R.record_type(h) !== Nothing, collect(R.HANDLERS))
+    handler_tags = [R.handler_tag(h) for h in kept]
+    trace_tags = [getglobal(R.Tag, n) for n in names(R.Tag; all=true) if getglobal(R.Tag, n) isa String]
+    @test length(trace_tags) == 8
+    @test allunique([handler_tags; trace_tags])
 end

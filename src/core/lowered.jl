@@ -159,7 +159,7 @@ end
 # closure has none (`false`, `nothing`).  Names are compared and not values:
 # lowering numbers the names it makes up again (`#f#9`), which the loaded
 # package may not have.  A method of a macro (`@m`) is followed as any other,
-# and what the top-level code that calls it expands to by `macro_reason`.
+# and what the top-level code that calls it expands to by `macro_change`.
 function may_define_macro(code::Core.CodeInfo, ex::Expr)
     length(ex.args) >= 3 || return true
     f = ex.args[3]

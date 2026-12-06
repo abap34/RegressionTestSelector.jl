@@ -7,10 +7,16 @@ export changes, also where no recorded call reaches the change.
 """
 struct Reflection <: Handler end
 
-# What each recorded test item asks (`Query`), by index: what the code that
-# its run reached asks (`table_query`), and what its code means (`CodeNames`).
-record(::Reflection, run) =
-    Vector{Query}[sort!(unique!(Query[u.queries; n.queries]); by=query_order) for (u, n) in zip(run.uses, run.meanings)]
+# What the code that the run of each recorded test item reached asks
+# (`table_query`), by index.  What its own code asks is in what it means
+# (`CodeNames`): both are what it asks (`item_queries`).
+record(::Reflection, run) = Vector{Query}[u.queries for u in run.uses]
+
+record_type(::Reflection) = Vector{Vector{Query}}
+
+# What the `k`th recorded test item asks, in the order in which a recording keeps questions.
+item_queries(trace::Trace, k::Int) =
+    sort!(unique!(Query[recorded(trace, Reflection())[k]; trace.items[k].names.queries]); by=query_order)
 
 """
     table_query(t, m) -> Union{Nothing,Query}
@@ -59,19 +65,19 @@ function added_or_gone_methods(trace::Trace, t::Target, methods::MethodChanges, 
 end
 
 # Whether the `k`th test item names `name` of the package: its code means it
-# (`CodeNames`, kept by `Definitions`), or a call that it made names it.
+# (`CodeNames`), or a call that it made names it.
 names_in_item(trace::Trace, k::Int, name::QualifiedName) =
-    means_any((recorded(trace, Definitions())::DefinitionsRecord).item_refs[k], (name,)) ||
+    means_any(trace.items[k].names.refs, (name,)) ||
     any(id -> name in trace.signatures[id].names, trace.items[k].signatures)
 
 # Whether the `k`th test item may print the name `name` (without its module):
-# its code means a global by that name, or finds it through `using` (kept by
-# `Exports`), or a call that it made or a method that it used names one.
+# its code means a global by that name, or finds it through `using`
+# (`CodeNames`), or a call that it made or a method that it used names one.
 function printed_in_item(trace::Trace, k::Int, name::Symbol)
     named(names) = names === nothing || any(q -> q.name === name, names)
-    named((recorded(trace, Definitions())::DefinitionsRecord).item_refs[k]) && return true
-    name in (recorded(trace, Exports())::ExportsRecord).implicit[k] && return true
     r = trace.items[k]
+    named(r.names.refs) && return true
+    name in r.names.implicit && return true
     any(id -> named(trace.signatures[id].names), r.signatures) && return true
     return any(id -> named(trace.methods[id].signature_names), r.methods)
 end
@@ -90,22 +96,19 @@ struct ReflectionChanges
 end
 
 function change(::Reflection, ctx::Comparison)
-    dispatch = changed(ctx, Dispatch())::DispatchChanges
+    dispatch = changed(ctx, Dispatch())
     added_or_gone = added_or_gone_methods(ctx.trace, ctx.t, dispatch.methods, dispatch.by_key)
-    exports = changed(ctx, Exports())::Union{Nothing,ExportChanges}
+    exports = changed(ctx, Exports())
     isempty(added_or_gone) && exports === nothing && return nothing
     return ReflectionChanges(added_or_gone, exports)
 end
 
-function reason(::Reflection, c::ReflectionChanges, trace::Trace, k::Int)
-    why = asked_why(trace, k, c)
-    return isempty(why) ? nothing : why
-end
+change_type(::Reflection) = Union{Nothing,ReflectionChanges}
 
 # Why the test item runs for what it asks of the method tables or the names
-# of modules (`QueryClass`), or "".
-function asked_why(trace::Trace, k::Int, c::ReflectionChanges)
-    for q in (recorded(trace, Reflection())::Vector{Vector{Query}})[k]
+# of modules (`QueryClass`), or nothing.
+function reason(::Reflection, c::ReflectionChanges, trace::Trace, k::Int)
+    for q in item_queries(trace, k)
         class = q.class
         if class == WHOLE_TABLE
             isempty(c.added_or_gone) && continue
@@ -133,7 +136,7 @@ function asked_why(trace::Trace, k::Int, c::ReflectionChanges)
                 c.exports.exported[i])
         end
     end
-    return ""
+    return nothing
 end
 
 # ------------------------------------------------------------------- the rows

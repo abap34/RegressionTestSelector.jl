@@ -40,40 +40,6 @@ end
 # ------------------------------------------------------ the code of a test item
 
 """
-    CodeNames
-
-The globals that the code of a test item means, read from its syntax with
-its macros expanded and its scopes resolved (`JuliaLowering`), not from its
-text: a local variable is none of them, and a string is no name.
-
-- `refs`: the globals of the package, by their names where they are
-  defined.  An import is followed to its owner (`U` of `using P: T as U` is
-  `P.T`); a constant that holds a type or function of the package adds it
-  (`const S = P.T`), as does a type or function that a macro wrote into the
-  code as a value.
-- `implicit`: the names that it finds through `using`, whose meaning an
-  export changes (`f` of `!f(x)` under `using P`).
-- `used`: the modules of the package that the module in which it ran uses
-  (`using_modules`), the only ones whose exports `implicit` may come from.
-- `queries`: what it asks of the method tables or the names of modules by
-  the globals that it means (`named_query`: `hasmethod` of `Base`, also by
-  another name) and by `@isdefined` (`Query`).
-
-When the code could not be read, `refs` is nothing and `queries` asks every
-class of question, as code that cannot be read (`Query`): every change
-counts.  `used` is known still.
-"""
-struct CodeNames
-    refs::Union{Nothing,Vector{QualifiedName}}
-    implicit::Vector{Symbol}
-    used::Vector{ModulePath}
-    queries::Vector{Query}
-end
-
-unknown_names(used::Vector{ModulePath}) =
-    CodeNames(nothing, Symbol[], used, Query[Query(class, nothing) for class in instances(QueryClass)])
-
-"""
     using_modules(t, m) -> Vector{ModulePath}
 
 The modules of the package that the module `m` uses (`using`), in which
@@ -207,8 +173,3 @@ function syntax_module(bindings, st::Base.Syntax)
     end
     return v isa Module ? v : nothing
 end
-
-# Whether recorded names (nothing: of code that could not be read, which
-# means every name) have one of `changed`.
-means_any(names::Union{Nothing,Vector{QualifiedName}}, changed) =
-    !isempty(changed) && (names === nothing || any(in(changed), names))
