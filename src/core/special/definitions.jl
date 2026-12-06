@@ -437,3 +437,59 @@ function from_rows(::Definitions, rows::Vector{Vector{String}}, trace)
     end
     return d
 end
+
+# --------------------------------------------------------------- value refs
+
+# Names that lowering made up (`#f#12`) change from run to run.
+made_up(name::Symbol) = startswith(String(name), '#')
+
+function value_refs!(out::Set{QualifiedName}, t::Target, @nospecialize(x))
+    if x isa GlobalRef
+        own_module(t, x.mod) && !made_up(x.name) || return out
+        defined = isdefinedglobal(x.mod, x.name)
+        (defined && getglobal(x.mod, x.name) isa Function) || push!(out, QualifiedName(x))
+    elseif x isa Type
+        own_type_names!(out, t, x)
+    elseif x isa QuoteNode
+        value_refs!(out, t, x.value)
+    elseif x isa Expr
+        foreach(a -> value_refs!(out, t, a), x.args)
+    elseif x isa Core.SimpleVector || x isa Array
+        for i in eachindex(x)
+            isassigned(x, i) && value_refs!(out, t, x[i])
+        end
+    end
+    return out
+end
+
+# The names of the package's types that `T` is made of.
+function own_type_names!(out::Set{QualifiedName}, t::Target, @nospecialize(T))
+    any_datatype(T) do D
+        own_module(t, D.name.module) && !made_up(D.name.name) && push!(out, QualifiedName(D))
+        foreach(p -> own_type_names!(out, t, p), D.parameters)
+        false
+    end
+    return out
+end
+
+"""
+    value_refs(t, m) -> Union{Nothing,Vector{QualifiedName}}
+
+What the code of `m` reads of the package other than its functions: the
+bindings that hold a type or another value, and the types that the code
+holds.  A change of a type of the package can change `m` through them
+(`Definitions`).  Nothing when the code cannot be read: then every change of
+a type is taken to change the method.
+"""
+function value_refs(t::Target, m::Method)
+    out = Set{QualifiedName}()
+    try
+        for cm in code_methods(m)
+            isdefined(cm, :source) || continue
+            value_refs!(out, t, Base.uncompressed_ir(cm).code)
+        end
+    catch
+        return nothing
+    end
+    return sorted_names(out)
+end

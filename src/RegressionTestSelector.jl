@@ -50,6 +50,8 @@ include("core/special/queries.jl")
 # generated functions, and the edges of the compiled code.
 include("core/package.jl")
 include("core/texts.jl")
+include("core/meanings.jl")
+include("core/digests.jl")
 include("core/cache.jl")
 include("core/generated.jl")
 include("core/flows.jl")
@@ -58,6 +60,8 @@ include("core/edges.jl")
 # Recordings, and the handlers of what a test item depends on: those of the
 # core, and those of what its run does not show.
 include("core/sources.jl")
+include("core/lowered.jl")
+include("core/source_files.jl")
 include("core/dependencies.jl")
 include("core/reach.jl")
 include("core/trace.jl")
@@ -82,6 +86,7 @@ include("core/select.jl")
 
 # The files of a recording, and why a selection runs what it runs.
 include("io/trace.jl")
+include("io/loaded.jl")
 include("io/recording.jl")
 include("io/explain.jl")
 
