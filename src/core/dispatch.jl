@@ -45,7 +45,7 @@ function method_changes(trace::Trace, names::Names, now::Dict{String,Method})
             push!(changed, id)
         else
             digest = method_digest(names, m)
-            (isempty(digest) || digest != r.digest) && push!(changed, id)
+            (digest == UNKNOWN_DIGEST || digest != r.digest) && push!(changed, id)
         end
     end
     recorded = Set(r.key for r in trace.methods)
@@ -69,7 +69,7 @@ end
 # two processes agree on), which counts as changed.
 function change_note(r::RecordedMethod, now::Vector{Method}, names::Names)
     isempty(now) && return "gone"
-    (isempty(r.digest) || isempty(method_digest(names, only(now)))) && return "its code cannot be compared"
+    (r.digest == UNKNOWN_DIGEST || method_digest(names, only(now)) == UNKNOWN_DIGEST) && return "its code cannot be compared"
     return "its code changed"
 end
 

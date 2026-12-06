@@ -55,6 +55,17 @@ const GITHUB_STEP_SUMMARY = "GITHUB_STEP_SUMMARY"
 # The value of `GITHUB_ACTIONS` in GitHub Actions.
 const GITHUB_ACTIONS_ON = "true"
 
+# The outputs of the step (`action.yml`), and how a line of the output of a
+# step shows as a warning of the run.
+const OUTPUT_MODE = "mode"
+const OUTPUT_UPDATED = "updated"
+const OUTPUT_PASSED = "passed"
+const OUTPUT_PREFIX = "prefix"
+const WARNING_COMMAND = "::warning::"
+
+# How every key under which a job keeps its recordings begins (`cache_prefix`).
+const CACHE_KEY_START = "rts"
+
 """
     GitHubEvent
 
@@ -188,16 +199,26 @@ struct JobOptions
 end
 
 """
+    JobMode
+
+What a test job did: every test item ran and was recorded (`JOB_RECORDED`),
+the test items that the change can affect ran (`JOB_SELECTED`), or none can
+be affected, so none ran (`JOB_SKIPPED`).
+"""
+@enum JobMode JOB_RECORDED JOB_SELECTED JOB_SKIPPED
+
+# The value of the output `OUTPUT_MODE` for each (`action.yml`).
+const JOB_MODE_VALUES = Dict(JOB_RECORDED => "recorded", JOB_SELECTED => "selected", JOB_SKIPPED => "skipped")
+
+"""
     JobReport
 
-What a test job did: `mode` is `:recorded` (every test item ran and was
-recorded), `:selected` (the test items that the change can affect ran) or
-`:skipped` (none can be affected, so none ran); `updated` says whether the
-job wrote a recording; `ran` of `items` test items ran, when the test
-process said so.
+What a test job did (`mode`, see `JobMode`); `updated` says whether the job
+wrote a recording; `ran` of `items` test items ran, when the test process
+said so.
 """
 struct JobReport
-    mode::Symbol
+    mode::JobMode
     passed::Bool
     updated::Bool
     reason::String
@@ -315,23 +336,23 @@ function test_job(o::JobOptions; julia::Cmd=Base.julia_cmd(), github::GitHubVars
         updated && write_digests(files, now)
         items = updated ? trace_item_count(trace) : nothing
         warning = updated ? version_warning(trace) : nothing
-        return JobReport(:recorded, passed, updated, reason, items, items, time() - started, warning)
+        return JobReport(JOB_RECORDED, passed, updated, reason, items, items, time() - started, warning)
     end
     report = recording_file(o.pkgdir, REPORT_FILE)
     rm(report; force=true)
     passed = run_tests(julia, o.pkgdir, EnvVars(; mode=MODE_SELECT))
     r = read_report(report)
-    r === nothing && return JobReport(:selected, passed, false, "the tests did not select", nothing, nothing,
+    r === nothing && return JobReport(JOB_SELECTED, passed, false, "the tests did not select", nothing, nothing,
         time() - started, nothing)
-    return JobReport(r.ran == 0 ? :skipped : :selected, passed, false, r.reason, r.ran, r.items, time() - started,
+    return JobReport(r.ran == 0 ? JOB_SKIPPED : JOB_SELECTED, passed, false, r.reason, r.ran, r.items, time() - started,
         nothing)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", r::JobReport)
-    if r.mode === :recorded
+    if r.mode == JOB_RECORDED
         println(io, "Every test item was run and recorded (", r.reason, ").")
         println(io, r.updated ? "The recording was written." : "The run did not finish: the recording was not written.")
-    elseif r.mode === :skipped
+    elseif r.mode == JOB_SKIPPED
         println(io, "No test item was run: ", r.reason, ".")
     else
         println(io, "The test items that the change can affect were run",
@@ -345,7 +366,7 @@ end
 # A line of the output that warns of `message`: in GitHub Actions, as a
 # warning of the run.
 warning_line(message::AbstractString, github::GitHubVars) =
-    github.actions ? string("::warning::", message) : string("Warning: ", message)
+    github.actions ? string(WARNING_COMMAND, message) : string("Warning: ", message)
 
 """
     PrefixOptions
@@ -372,13 +393,13 @@ another one.
 """
 function cache_prefix(o::PrefixOptions, job::AbstractString)
     apart = join((job, relpath(abspath(o.project)), o.key), '\0')
-    return string("rts-", Sys.KERNEL, "-", Sys.ARCH, "-", VERSION, "-", Base.GIT_VERSION_INFO.commit_short, "-",
+    return string(CACHE_KEY_START, "-", Sys.KERNEL, "-", Sys.ARCH, "-", VERSION, "-", Base.GIT_VERSION_INFO.commit_short, "-",
         bytes2hex(sha256(apart))[1:16], "-")
 end
 
 # Writes the prefix as the output `prefix` of the step.
 function prefix_to_github(prefix::AbstractString, github::GitHubVars)
-    isempty(github.output) || open(io -> println(io, "prefix=", prefix), github.output, "a")
+    isempty(github.output) || open(io -> println(io, OUTPUT_PREFIX, "=", prefix), github.output, "a")
     return
 end
 
@@ -386,9 +407,9 @@ end
 # to the page of the run.
 function report_to_github(r::JobReport, github::GitHubVars)
     isempty(github.output) || open(github.output, "a") do io
-        println(io, "mode=", r.mode)
-        println(io, "updated=", r.updated)
-        println(io, "passed=", r.passed)
+        println(io, OUTPUT_MODE, "=", JOB_MODE_VALUES[r.mode])
+        println(io, OUTPUT_UPDATED, "=", r.updated)
+        println(io, OUTPUT_PASSED, "=", r.passed)
     end
     isempty(github.step_summary) || open(github.step_summary, "a") do io
         println(io, "### RegressionTestSelector\n\n```")

@@ -193,11 +193,11 @@ end
     names = R.Names(t)
     m = only(methods(R.outcome_text))
     recorded(digest) = R.RecordedMethod(R.method_key(names, m), digest, "src/io/explain.jl", 1)
-    @test !isempty(R.method_digest(names, m))
+    @test R.method_digest(names, m) != R.UNKNOWN_DIGEST
     @test R.change_note(recorded("0"), [m], names) == "its code changed"
     @test R.change_note(recorded("0"), Method[], names) == "gone"
-    # A digest that is empty counts as changed, without saying that the code changed.
-    @test R.change_note(recorded(""), [m], names) == "its code cannot be compared"
+    # A digest that is not known counts as changed, without saying that the code changed.
+    @test R.change_note(recorded(R.UNKNOWN_DIGEST), [m], names) == "its code cannot be compared"
 end
 
 @testitem "an explanation of a change that runs every test item says why" setup=[Package, Explained] begin

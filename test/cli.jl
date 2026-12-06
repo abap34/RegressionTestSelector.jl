@@ -151,7 +151,7 @@ end
 @testitem "what a job tells GitHub Actions and prints" setup=[Package, Command] begin
     mktempdir() do dir
         output, summary = joinpath(dir, "output"), joinpath(dir, "summary")
-        r = CLI.JobReport(:selected, true, false, "", 2, 5, 12.34, nothing)
+        r = CLI.JobReport(CLI.JOB_SELECTED, true, false, "", 2, 5, 12.34, nothing)
         CLI.report_to_github(r, CLI.GitHubVars(; output, step_summary=summary))
         @test read(output, String) == "mode=selected\nupdated=false\npassed=true\n"
         @test occursin("2 of 5 test items ran", read(summary, String))
@@ -160,15 +160,15 @@ end
         @test read(output, String) == "mode=selected\nupdated=false\npassed=true\n"
     end
     text(r) = sprint(show, MIME"text/plain"(), r)
-    @test text(CLI.JobReport(:recorded, true, true, "no recording", 3, 3, 1.0, nothing)) ==
+    @test text(CLI.JobReport(CLI.JOB_RECORDED, true, true, "no recording", 3, 3, 1.0, nothing)) ==
           "Every test item was run and recorded (no recording).\nThe recording was written.\nPassed in 1.0 s."
-    @test occursin("the recording was not written", text(CLI.JobReport(:recorded, false, false, "no recording", nothing,
+    @test occursin("the recording was not written", text(CLI.JobReport(CLI.JOB_RECORDED, false, false, "no recording", nothing,
         nothing, 1.0, nothing)))
-    @test startswith(text(CLI.JobReport(:skipped, true, false, "nothing that the test items used changed", 0, 3, 0.5,
+    @test startswith(text(CLI.JobReport(CLI.JOB_SKIPPED, true, false, "nothing that the test items used changed", 0, 3, 0.5,
         nothing)), "No test item was run: nothing that the test items used changed.")
-    @test endswith(text(CLI.JobReport(:selected, false, false, "", 1, 3, 2.0, nothing)),
+    @test endswith(text(CLI.JobReport(CLI.JOB_SELECTED, false, false, "", 1, 3, 2.0, nothing)),
         "1 of 3 test items ran.\nFailed in 2.0 s.")
-    @test occursin("Warning: w\n", text(CLI.JobReport(:recorded, true, true, "no recording", 3, 3, 1.0, "w")))
+    @test occursin("Warning: w\n", text(CLI.JobReport(CLI.JOB_RECORDED, true, true, "no recording", 3, 3, 1.0, "w")))
 end
 
 @testitem "the module that the GitHub Action runs is the app, with an entry point" setup=[Package, Command] begin

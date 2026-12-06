@@ -170,6 +170,15 @@ end
 const PRECOMPILE_TOOLS = Base.UUID("aea7be01-6a6a-4083-8856-8a6e6704d82a")
 const WORKLOAD_PREFERENCE = "precompile_workload"
 
+# The environment variables that choose the project and the load path of the other process.
+const ENV_JULIA_PROJECT = "JULIA_PROJECT"
+const ENV_JULIA_LOAD_PATH = "JULIA_LOAD_PATH"
+
+# Where the other process finds its environment, and writes what ran
+# (`write_loaded`), in a directory of its own.
+const LOADED_ENVIRONMENT_DIR = "env"
+const LOADED_FILE = "loaded.tsv"
+
 has_workloads(t::Target) = PRECOMPILE_TOOLS in t.dependencies
 
 # What the other process runs: it loads this package and the package under
@@ -203,18 +212,18 @@ function loaded_without_workloads(t::Target)
     mktempdir() do dir
         # An environment that has the package, to which preferences of the
         # package apply (`Base.get_preferences`), before the others.
-        env = mkpath(joinpath(dir, "env"))
-        write(joinpath(env, "Project.toml"), """
+        env = mkpath(joinpath(dir, LOADED_ENVIRONMENT_DIR))
+        write(joinpath(env, PROJECT_FILE), """
             [deps]
             $name = "$uuid"
 
             [preferences.$name]
             $WORKLOAD_PREFERENCE = false
             """)
-        path = joinpath(dir, "loaded.tsv")
+        path = joinpath(dir, LOADED_FILE)
         vars = copy(ENV)
-        delete!(vars, "JULIA_PROJECT")
-        vars["JULIA_LOAD_PATH"] = join([env; Base.load_path()], Sys.iswindows() ? ';' : ':')
+        delete!(vars, ENV_JULIA_PROJECT)
+        vars[ENV_JULIA_LOAD_PATH] = join([env; Base.load_path()], Sys.iswindows() ? ';' : ':')
         cmd = setenv(`$(Base.julia_cmd()) --startup-file=no -e $LOADED_SCRIPT $path $uuid $name`, vars)
         success(pipeline(cmd; stdout=devnull, stderr=devnull)) && isfile(path) || return nothing
         return read_loaded(path)

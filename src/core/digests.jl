@@ -25,6 +25,26 @@ function plain_data(@nospecialize(T), depth::Int=0)::Bool
     return true
 end
 
+# The marks that tell the kinds of values apart in the text of code
+# (`code_text`): a syntax tree is not a value of an immutable type.
+const GLOBAL_MARK = "G:"
+const QUOTE_MARK = "Q:"
+const TYPE_HASH_MARK = "H:"
+const SYMBOL_MARK = "Symbol:"
+const GENSYM_MARK = "Symbol:#"
+const TYPE_MARK = "T:"
+const REGEX_MARK = "R:"
+const MODULE_MARK = "M:"
+const FUNCTION_MARK = "F:"
+const ARRAY_MARK = "A:"
+const VALUE_MARK = "V:"
+const STRUCT_MARK = "S:"
+const SYNTAX_MARK = "X:"
+const UNDEF_MARK = "#undef"
+const GENERATOR_MARK = "generator "
+const LAYER_MARK = 'L'
+const CONTEXT_MARK = 'C'
+
 function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothing,Dict{Symbol,String}}=nothing)
     if x isa Expr
         print(io, '(', x.head)
@@ -34,44 +54,44 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
         end
         print(io, ')')
     elseif x isa GlobalRef
-        print(io, "G:", x.mod, '.', own_module(names.target, x.mod) ? stable_name(names, x.name) : x.name, '@',
+        print(io, GLOBAL_MARK, x.mod, '.', own_module(names.target, x.mod) ? stable_name(names, x.name) : x.name, '@',
             meaning_text(binding_meaning(x)))
     elseif x isa Core.SSAValue || x isa Core.SlotNumber
         print(io, x isa Core.SSAValue ? '%' : '_', x.id)
     elseif x isa Core.Argument
         print(io, '_', x.n)
     elseif x isa QuoteNode
-        print(io, "Q:")
+        print(io, QUOTE_MARK)
         code_text(io, names, x.value, gensyms)
     elseif x isa Base.Syntax
         syntax_text(io, names, x, SyntaxNumbers(), gensyms)
     elseif x isa LineNumberNode
     elseif x isa UInt && haskey(names.type_hashes, x)
-        print(io, "H:", names.type_hashes[x])
+        print(io, TYPE_HASH_MARK, names.type_hashes[x])
     elseif x isa Symbol
         if gensyms !== nothing && is_gensym(x)
-            print(io, "Symbol:#", get!(() -> string(length(gensyms) + 1), gensyms, x))
+            print(io, GENSYM_MARK, get!(() -> string(length(gensyms) + 1), gensyms, x))
         else
-            print(io, "Symbol:")
+            print(io, SYMBOL_MARK)
             show(io, x)
         end
     elseif x isa Int64
-        print(io, "Int64:", x)
+        print(io, Int64, ':', x)
     elseif x isa String || x isa Number || x isa Char || x === nothing
         print(io, typeof(x), ':')
         show(io, x)
     elseif x isa Type
-        print(io, "T:", type_text(names, x))
+        print(io, TYPE_MARK, type_text(names, x))
     elseif x isa Regex
-        print(io, "R:", repr(x.pattern), ':', x.compile_options, ':', x.match_options)
+        print(io, REGEX_MARK, repr(x.pattern), ':', x.compile_options, ':', x.match_options)
     elseif x isa VersionNumber || x isa SubstitutionString
         print(io, typeof(x), ':', repr(x))
     elseif x isa Module
-        print(io, "M:", x)
+        print(io, MODULE_MARK, x)
     elseif x isa Function && Base.issingletontype(typeof(x))
-        print(io, "F:", type_text(names, typeof(x)))
+        print(io, FUNCTION_MARK, type_text(names, typeof(x)))
     elseif x isa Tuple
-        print(io, "Tuple[")
+        print(io, Tuple, '[')
         for i in 1:nfields(x)
             code_text(io, names, getfield(x, i), gensyms)
             print(io, ',')
@@ -79,9 +99,9 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
         print(io, ']')
     elseif x isa Core.SimpleVector || x isa Array
         # An array is also its element type, its dimensions and its size: `[1, 2]` is not `[1 2]`.
-        x isa Array ? print(io, "A:", type_text(names, typeof(x)), size(x), '[') : print(io, nameof(typeof(x)), '[')
+        x isa Array ? print(io, ARRAY_MARK, type_text(names, typeof(x)), size(x), '[') : print(io, nameof(typeof(x)), '[')
         for i in eachindex(x)
-            isassigned(x, i) ? code_text(io, names, x[i], gensyms) : print(io, "#undef")
+            isassigned(x, i) ? code_text(io, names, x[i], gensyms) : print(io, UNDEF_MARK)
             print(io, ',')
         end
         print(io, ']')
@@ -89,22 +109,22 @@ function code_text(io::IO, names::Names, @nospecialize(x), gensyms::Union{Nothin
         # `GotoNode`, `ReturnNode` and the like.
         print(io, nameof(typeof(x)), '{')
         for i in 1:nfields(x)
-            isdefined(x, i) ? code_text(io, names, getfield(x, i), gensyms) : print(io, "#undef")
+            isdefined(x, i) ? code_text(io, names, getfield(x, i), gensyms) : print(io, UNDEF_MARK)
             print(io, ',')
         end
         print(io, '}')
     elseif Base.issingletontype(typeof(x))
-        print(io, "V:", type_text(names, typeof(x)))
+        print(io, VALUE_MARK, type_text(names, typeof(x)))
     elseif plain_data(typeof(x))
         # Data that a macro left in the code, such as the format of `@printf`.
-        print(io, "V:", type_text(names, typeof(x)), ':')
+        print(io, VALUE_MARK, type_text(names, typeof(x)), ':')
         show(IOContext(io, :limit => false), x)
     elseif isstructtype(typeof(x)) && !ismutable(x)
         # A value of an immutable type that a macro left in the code, by its
         # fields (the pattern `MacroTools.OrBind` of `@capture`, of expressions).
-        print(io, "S:", type_text(names, typeof(x)), '{')
+        print(io, STRUCT_MARK, type_text(names, typeof(x)), '{')
         for i in 1:nfields(x)
-            isdefined(x, i) ? code_text(io, names, getfield(x, i), gensyms) : print(io, "#undef")
+            isdefined(x, i) ? code_text(io, names, getfield(x, i), gensyms) : print(io, UNDEF_MARK)
             print(io, ',')
         end
         print(io, '}')
@@ -129,11 +149,11 @@ end
 SyntaxNumbers() = SyntaxNumbers(IdDict{Base.SyntaxContext,Int}(), IdDict{Base.ScopeLayer,Int}())
 
 function layer_text(io::IO, names::Names, layer::Union{Nothing,Base.ScopeLayer}, numbers::SyntaxNumbers)
-    layer === nothing && return print(io, "L0")
+    layer === nothing && return print(io, LAYER_MARK, 0)
     id = get(numbers.layers, layer, 0)
-    id == 0 || return print(io, 'L', id)
+    id == 0 || return print(io, LAYER_MARK, id)
     id = numbers.layers[layer] = length(numbers.layers) + 1
-    print(io, 'L', id, '{')
+    print(io, LAYER_MARK, id, '{')
     code_text(io, names, layer.mod)
     print(io, ',')
     layer_text(io, names, layer.escaped, numbers)
@@ -143,9 +163,9 @@ end
 
 function context_text(io::IO, names::Names, context::Base.SyntaxContext, numbers::SyntaxNumbers)
     id = get(numbers.contexts, context, 0)
-    id == 0 || return print(io, 'C', id)
+    id == 0 || return print(io, CONTEXT_MARK, id)
     id = numbers.contexts[context] = length(numbers.contexts) + 1
-    print(io, 'C', id, '{')
+    print(io, CONTEXT_MARK, id, '{')
     layer_text(io, names, context.layer, numbers)
     print(io, ',', context.edition, ',', context.internal, '}')
     return
@@ -159,7 +179,7 @@ end
 
 function syntax_text(io::IO, names::Names, s::Base.Syntax, numbers::SyntaxNumbers,
                      gensyms::Union{Nothing,Dict{Symbol,String}})
-    print(io, "S:(", s.head, ' ')
+    print(io, SYNTAX_MARK, '(', s.head, ' ')
     context_text(io, names, s.context, numbers)
     print(io, ' ', s.syntax_flags, ' ')
     code_text(io, names, s.mod, gensyms)
@@ -204,23 +224,26 @@ function method_text(names::Names, m::Method)
     io = IOBuffer()
     print(io, m.nargs, ' ', m.isva, ' ', m.nospecialize, ' ', m.constprop, ' ', m.purity, ' ', m.nkw, ' ')
     for text in sort!([sprint(io -> source_text(io, names, cm)) for cm in code_methods(m)])
-        print(io, isdefined(m, :generator) ? "generator " : "", text)
+        print(io, isdefined(m, :generator) ? GENERATOR_MARK : "", text)
     end
     return takestring!(io)
 end
 
+# The digest of code that has no text two processes agree on.
+const UNKNOWN_DIGEST = ""
+
 """
     method_digest(names, m) -> String
 
-A digest of the code of `m`, or "" when it cannot be compared between
-processes; "" counts as changed.
+A digest of the code of `m`, or `UNKNOWN_DIGEST` when it cannot be compared
+between processes, which counts as changed.
 """
 function method_digest(names::Names, m::Method)
     text = try
         method_text(names, m)
     catch err
         rethrow_interrupt(err)
-        return ""
+        return UNKNOWN_DIGEST
     end
     return string(hash(text); base=16)
 end
