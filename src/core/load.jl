@@ -55,12 +55,12 @@ function compiled_roots(t::Target)
 end
 
 """
-    loaded_code(t, uses) -> LoadedCode
+    loaded_code(t, names, uses) -> LoadedCode
 
-What the code of `uses`, the closure of `load_roots`, may have run.
+What the code of `uses`, the closure of `load_roots`, may have run, named
+by `names`.
 """
-function loaded_code(t::Target, uses::Uses)
-    names = Names(t)
+function loaded_code(t::Target, names::Names, uses::Uses)
     methods = sort!([method_key(names, m) for m in keys(uses.methods) if own_method(t, m)])
     signatures = unique!(s -> s.text, [RecordedSignature(names, sig) for sig in uses.signatures])
     return LoadedCode(methods, signatures)
@@ -189,7 +189,7 @@ const LOADED_SCRIPT = """
     path, uuid, name = ARGS
     root = Base.require(Base.PkgId(Base.UUID(uuid), name))
     t = R.Target(root)
-    R.write_loaded(path, R.loaded_code(t, only(R.attribute(t, [R.load_roots(t)]))))
+    R.write_loaded(path, R.loaded_code(t, R.Names(t), only(R.attribute(t, [R.load_roots(t)]))))
     """
 
 """
