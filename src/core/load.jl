@@ -80,24 +80,26 @@ constant of one may hold what a method of the package returned then.
 """
 function dependents(t::Target)
     root = Base.PkgId(t.root)
-    deps = Dict{Base.PkgId,Set{Base.UUID}}()
+    # The loaded packages that list each package in their `[deps]`.
+    users = Dict{Base.UUID,Vector{Base.PkgId}}()
     for (id, mod) in Base.loaded_modules
         (id == root || id.uuid === nothing || own_module(t, mod)) && continue
         dir = Base.pkgdir(mod)
         (dir === nothing || Base.is_stdlib(id) || project_file(dir) === nothing) && continue
         listed = get(project_toml(dir), "deps", Dict{String,Any}())::Dict{String,Any}
-        deps[id] = Set{Base.UUID}(Base.UUID(u::String) for u in values(listed))
+        foreach(u -> push!(get!(Vector{Base.PkgId}, users, Base.UUID(u::String)), id), values(listed))
     end
+    # The packages that reach the package under test over `[deps]`: those
+    # that list it, then those that list one of them, in turn.
     found = Set{Base.PkgId}()
-    reached = Set{Base.UUID}([root.uuid])
-    grew = true
-    while grew
-        grew = false
-        for (id, uses) in deps
-            (id in found || isdisjoint(uses, reached)) && continue
+    queue = Base.UUID[root.uuid]
+    k = 0
+    while k < length(queue)
+        k += 1
+        for id in get(users, queue[k], Base.PkgId[])
+            id in found && continue
             push!(found, id)
-            push!(reached, id.uuid)
-            grew = true
+            push!(queue, id.uuid)
         end
     end
     return sort!([id.name for id in found])

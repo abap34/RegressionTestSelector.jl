@@ -115,17 +115,20 @@ function declarations_only(texts::AbstractDict{String,String})
         includes[rel] = exprs === nothing ? String[] :
                         [included_file(rel, ex.args[2]::String) for ex in exprs if is_literal_include(ex)]
     end
-    only = Set{String}()
-    grew = true
-    while grew
-        grew = false
-        for rel in keys(texts)
-            (rel in only || !isempty(code[rel]) || !all(in(only), includes[rel])) && continue
-            push!(only, rel)
-            grew = true
-        end
-    end
-    return only
+    only = Dict{String,Bool}()
+    return Set{String}(rel for rel in keys(texts) if only_declarations!(only, rel, code, includes))
+end
+
+# Whether `rel` is in the set of `declarations_only`, which `only` keeps for
+# each file asked.  A file is taken not to be while the files that it
+# includes are asked: one that it reaches again is in an include cycle, and
+# so is not in the set, nor is any file that includes it.
+function only_declarations!(only::Dict{String,Bool}, rel::String, code::Dict{String,String},
+                            includes::Dict{String,Vector{String}})
+    haskey(only, rel) && return only[rel]
+    only[rel] = false
+    haskey(code, rel) || return false
+    return only[rel] = isempty(code[rel]) && all(f -> only_declarations!(only, f, code, includes), includes[rel])
 end
 
 """

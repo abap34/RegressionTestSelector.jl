@@ -19,15 +19,15 @@ item_queries(trace::Trace, k::Int) =
     sort!(unique!(Query[recorded(trace, Reflection())[k]; trace.items[k].names.queries]); by=query_order)
 
 """
-    table_query(t, m) -> Union{Nothing,Query}
+    table_query(g, m) -> Union{Nothing,Query}
 
 What `m`, a method that is not of the package, asks of the method tables or
 the names of modules in its own code (`TABLE_QUERY_CALLS`,
 `TABLE_QUERY_BUILTINS`, `METHOD_TABLE`), or nothing.  A method whose code cannot be
 read asks nothing that is seen here.
 """
-function table_query(t::Target, m::Method)
-    get!(t.table_queries, m) do
+function table_query(g::EdgeGraph, m::Method)
+    get!(g.table_queries, m) do
         isdefined(m, :source) || return nothing
         code = try
             Base.uncompressed_ir(m).code

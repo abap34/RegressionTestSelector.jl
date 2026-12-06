@@ -14,8 +14,6 @@ struct Target
     dependency_modules::IdDict{Module,Bool}
     own_methods::IdDict{Method,Bool}
     involved::IdDict{Any,Bool}
-    # What each method that is not of the package asks of the method tables (`table_query`).
-    table_queries::IdDict{Method,Union{Nothing,Query}}
     # The loaded modules of the package, found once (`own_modules(t)`).
     modules::Vector{Module}
 end
@@ -27,7 +25,7 @@ function Target(root::Module)
     project = project_toml(dir)
     deps = get(project, "deps", Dict{String,Any}())::Dict{String,Any}
     return Target(root, dir, Set{Base.UUID}(Base.UUID(u::String) for u in values(deps)), IdDict{Module,Bool}(),
-        IdDict{Module,Bool}(), IdDict{Method,Bool}(), IdDict{Any,Bool}(), IdDict{Method,Union{Nothing,Query}}(), Module[])
+        IdDict{Module,Bool}(), IdDict{Method,Bool}(), IdDict{Any,Bool}(), Module[])
 end
 
 """

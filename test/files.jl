@@ -126,8 +126,9 @@ end
         "test/items.jl" => "@testitem \"a\" begin\nend\ninclude(\"sub/more.jl\")\n",
         "test/sub/more.jl" => "@testsnippet S begin\n    x = 1\nend\n",
         "test/helpers.jl" => "helper() = 1\n",
-        # Files that include each other, or a file that is not there.
+        # Files that include each other, a file that includes one of them, or a file that is not there.
         "test/a.jl" => "include(\"b.jl\")\n", "test/b.jl" => "include(\"a.jl\")\n",
+        "test/c.jl" => "include(\"a.jl\")\n",
         "test/lost.jl" => "include(\"nowhere.jl\")\n",
         "test/broken.jl" => "f(x = \n")
     @test R.declarations_only(texts) == Set(["test/items.jl", "test/sub/more.jl"])

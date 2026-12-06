@@ -29,10 +29,13 @@ struct EdgeGraph
     # Specializations of generated functions of the package whose
     # generators have not run again yet.
     pending::Vector{Int}
+    # What each method that is not of the package asks of the method tables (`table_query`).
+    table_queries::IdDict{Method,Union{Nothing,Query}}
 end
 
 EdgeGraph(t::Target) =
-    EdgeGraph(t, IdDict{Any,Int}(), Any[], Vector{Int}[], Vector{Any}[], Vector{GlobalRef}[], BitVector(), Int[])
+    EdgeGraph(t, IdDict{Any,Int}(), Any[], Vector{Int}[], Vector{Any}[], Vector{GlobalRef}[], BitVector(), Int[],
+        IdDict{Method,Union{Nothing,Query}}())
 
 function graph_node!(g::EdgeGraph, @nospecialize(x))
     get!(g.index, x) do
@@ -355,7 +358,7 @@ function uses(g::EdgeGraph, d::Dispatched)
     for (i, _) in order
         m = graph_method(g.nodes[i])
         m isa Method && !own_method(g.target, m) || continue
-        q = table_query(g.target, m)
+        q = table_query(g, m)
         q === nothing && continue
         # Evaluating `using M`, and lowering the code that a generator
         # returns, ask for names themselves, in Base: what `using` imports is
