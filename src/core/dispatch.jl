@@ -98,18 +98,19 @@ function change(::Dispatch, ctx::Comparison)
     by_key = methods_by_key(t, ctx.names)
     clash = findfirst(ms -> length(ms) > 1, by_key)
     clash === nothing || return RunAll("two methods of the package have the signature $clash")
-    methods = method_changes(trace, ctx.names, Dict(key => only(ms) for (key, ms) in by_key))
+    compared = method_changes(trace, ctx.names, Dict(key => only(ms) for (key, ms) in by_key))
     # A method of an extension that is not loaded yet is not gone: unchanged
     # when the files of the extension are, else changed, and no piracy (`Piracy`).
     unloaded = unloaded_extensions(trace, t)
-    pending = Set{Int}()
-    for id in collect(methods.changed)
+    pending, unchanged = Set{Int}(), Set{Int}()
+    for id in compared.changed
         r = trace.methods[id]
         haskey(by_key, r.key) && continue
         name = extension_of(r, keys(unloaded))
         name === nothing && continue
-        unloaded[name] ? push!(pending, id) : delete!(methods.changed, id)
+        push!(unloaded[name] ? pending : unchanged, id)
     end
+    methods = MethodChanges(setdiff(compared.changed, unchanged), compared.added)
     reader = TypeReader(ctx.names)
     return DispatchChanges(methods, by_key, pending, reached_signatures(trace, reader, methods.added), reader, ctx.names)
 end
@@ -128,9 +129,13 @@ function reason(::Dispatch, c::DispatchChanges, trace::Trace, k::Int)
     return nothing
 end
 
+# The recorded methods that changed, each with why (`change_note`).
+changed_method_notes(c::DispatchChanges, trace::Trace) =
+    Pair{Int,String}[id => change_note(trace.methods[id], get(c.by_key, trace.methods[id].key, Method[]), c.names)
+                     for id in sort!(collect(c.methods.changed))]
+
 function shown(::Dispatch, c::DispatchChanges, trace::Trace)
-    changed = Pair{Int,String}[id => change_note(trace.methods[id], get(c.by_key, trace.methods[id].key, Method[]), c.names)
-                               for id in sort!(collect(c.methods.changed))]
+    changed = changed_method_notes(c, trace)
     added = ShownRow[]
     for (key, m) in sort(c.methods.added; by=first)
         push!(added, row(call_text(key), "added"; location=Location((String(m.file), m.line))))
@@ -145,7 +150,7 @@ function shown(::Dispatch, c::DispatchChanges, trace::Trace)
 end
 
 function notes(::Dispatch, c::DispatchChanges, trace::Trace)
-    methods = first(shown(Dispatch(), c, trace)).methods
+    methods = changed_method_notes(c, trace)
     signatures = Pair{Int,String}[id => "an added method may take it over: " * call_text(key)
                                   for (key, m) in c.methods.added for id in taken_over(c, trace, key, m)]
     return (methods, signatures)

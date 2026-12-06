@@ -109,7 +109,8 @@ function change(::LoadTime, ctx::Comparison)
         return RunAll("a method that may have run when the package loaded changed or reads a changed type: " *
                       call_text(trace.methods[id].key))
     end
-    package_changed = !(isempty(methods.changed) && isempty(methods.added) && isempty(definitions.constants))
+    package_changed = !(isempty(methods.changed) && isempty(methods.added) && isempty(definitions.types) &&
+                        isempty(definitions.constants))
     if !isempty(loaded.dependents) && !(ASSUME_DEPENDENTS in trace.assume) && package_changed
         return RunAll(string("the tests load packages that depend on the package (", join(loaded.dependents, ", "),
             "), whose code that ran when they were precompiled may have used a method that changed or a method that was added (",
