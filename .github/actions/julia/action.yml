@@ -1,21 +1,32 @@
 name: Julia
 description: >
-  Set up the build of Julia 1.15 that the workflows of this repository test
-  on: a nightly build, pinned by its commit, so that a new nightly build does
-  not change what the tests find.  To move to another build, change the
-  default of `commit`.
+  Set up the build of Julia 1.14 or 1.15 that the workflows of this repository
+  test on: a build of the nightlies bucket, pinned by its commit, so that a new
+  build does not change what the tests find.  To move to another build, change
+  the pin of that version in the script below, or give `commit`.
 inputs:
+  version:
+    description: The version of Julia, `1.14` or `1.15`.
+    default: "1.15"
   commit:
-    description: The first ten characters of the commit of the nightly build.
-    # 1.15.0-DEV.1108
-    default: 71b65b3a0a
+    description: >
+      The first ten characters of the commit of the build, instead of the one
+      that this action pins for the version.
+    default: ""
 runs:
   using: composite
   steps:
     - shell: bash
       env:
+        JULIA_VERSION: ${{ inputs.version }}
         JULIA_COMMIT: ${{ inputs.commit }}
       run: |
+        case "$JULIA_VERSION" in
+          1.15) pin=71b65b3a0a ;;   # 1.15.0-DEV.1108
+          1.14) pin=ae67d51790 ;;   # 1.14.0-beta2
+          *) echo "no pinned build of Julia $JULIA_VERSION" >&2; exit 1 ;;
+        esac
+        JULIA_COMMIT=${JULIA_COMMIT:-$pin}
         case "$RUNNER_OS/$RUNNER_ARCH" in
           Linux/X64) path=linux/x86_64; platform=linux-x86_64 ;;
           macOS/ARM64) path=macos/aarch64; platform=macos-aarch64 ;;
@@ -23,7 +34,7 @@ runs:
         esac
         root="$RUNNER_TEMP/julia"
         mkdir -p "$root"
-        curl -fsSL "https://julialangnightlies-s3.julialang.org/bin/$path/1.15/julia-$JULIA_COMMIT-$platform.tar.gz" |
+        curl -fsSL "https://julialangnightlies-s3.julialang.org/bin/$path/$JULIA_VERSION/julia-$JULIA_COMMIT-$platform.tar.gz" |
           tar -xz -C "$root" --strip-components=1
         echo "$root/bin" >> "$GITHUB_PATH"
         "$root/bin/julia" --startup-file=no -e 'println("Julia ", VERSION, " ", Base.GIT_VERSION_INFO.commit_short)'
