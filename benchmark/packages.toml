@@ -1,0 +1,27 @@
+# The real packages of the benchmarks (`suite`).  Each is its repository at a
+# pinned commit, with the patch packages/<name>.patch (`patch -p1`), which
+# makes its tests test items: the tests were converted by a script, and what
+# it got wrong was fixed by hand.  A package is benchmarked twice: with each
+# of at most `commits` of the commits before the pinned one undone, and with
+# at most `per_group` changes of each operator and region.
+
+[[package]]
+name = "OrderedCollections"
+url = "https://github.com/JuliaCollections/OrderedCollections.jl"
+commit = "3e99c4b5ebd46a26153a477b21ee370c97e91daa"
+commits = 30
+per_group = 3
+
+[[package]]
+name = "Combinatorics"
+url = "https://github.com/JuliaMath/Combinatorics.jl"
+commit = "db2af9ca2f28202cebf8280f802d58ef7768ac3a"
+commits = 30
+per_group = 3
+
+[[package]]
+name = "DataStructures"
+url = "https://github.com/JuliaCollections/DataStructures.jl"
+commit = "5bdf98b2310381792ce030b7729746eb17a8a4f9"
+commits = 30
+per_group = 2

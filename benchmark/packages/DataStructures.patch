@@ -1,0 +1,1103 @@
+diff --git a/Project.toml b/Project.toml
+index 939e997..751e8e9 100644
+--- a/Project.toml
++++ b/Project.toml
+@@ -5,15 +5,20 @@ version = "0.19.7"
+ [deps]
+ OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
+ 
++[sources]
++RegressionTestSelector = {path = "../RegressionTestSelector.jl"}
++
+ [compat]
+ OrderedCollections = "1.1, 2"
++RegressionTestSelector = "0.1"
+ julia = "1.6"
+ 
+ [extras]
+ Primes = "27ebfcd6-29c5-5fa9-bf4b-fb8fc14df3ae"
+ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
++RegressionTestSelector = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+ Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
+ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+ 
+ [targets]
+-test = ["Test", "Primes", "Random", "Serialization"]
++test = ["Test", "Primes", "Random", "Serialization", "RegressionTestSelector"]
+diff --git a/test/runtests.jl b/test/runtests.jl
+index d44fe5b..555e9fa 100644
+--- a/test/runtests.jl
++++ b/test/runtests.jl
+@@ -1,55 +1,51 @@
++# Converted from the original test/runtests.jl by eval/items/itemize.jl.
++
++using RegressionTestSelector, DataStructures
++
++@testsnippet Common begin
+ using DataStructures
+ using Test
+ using Random
+ using Serialization
+ 
+ import DataStructures: IntSet
++end
+ 
+-@test [] == detect_ambiguities(Core, DataStructures)
+-@test [] == detect_ambiguities(Base, DataStructures)
+-
+-tests = [
+-         "deprecations",
+-         "int_set",
+-         "sparse_int_set",
+-         "deque",
+-         "circ_deque",
+-         "sorted_containers",
+-         "stack",
+-         "queue",
+-         "accumulator",
+-         "disjoint_set",
+-         "binheap",
+-         "mutable_binheap",
+-         "minmax_heap",
+-         "default_dict",
+-         "trie",
+-         "list",
+-         "mutable_list",
+-         "multi_dict",
+-         "circular_buffer",
+-         "sorting",
+-         "priority_queue",
+-         "fenwick",
+-         "robin_dict",
+-         "ordered_robin_dict",
+-         "dibit_vector",
+-         "swiss_dict",
+-         "avl_tree",
+-         "red_black_tree",
+-         "splay_tree"
+-        ]
++@testitem "runtests.jl:8" setup=[Common] begin
+ 
+-if length(ARGS) > 0
+-    tests = ARGS
++@test [] == detect_ambiguities(Core, DataStructures)
+ end
+ 
+-@testset "DataStructures" begin
+-
+-for t in tests
+-    fp = joinpath(dirname(@__FILE__), "test_$t.jl")
+-    println("$fp ...")
+-    include(fp)
++@testitem "runtests.jl:9" setup=[Common] begin
++@test [] == detect_ambiguities(Base, DataStructures)
+ end
+ 
+-end # @testset
++include("test_deprecations.jl")
++include("test_int_set.jl")
++include("test_sparse_int_set.jl")
++include("test_deque.jl")
++include("test_circ_deque.jl")
++include("test_sorted_containers.jl")
++include("test_stack.jl")
++include("test_queue.jl")
++include("test_accumulator.jl")
++include("test_disjoint_set.jl")
++include("test_binheap.jl")
++include("test_mutable_binheap.jl")
++include("test_minmax_heap.jl")
++include("test_default_dict.jl")
++include("test_trie.jl")
++include("test_list.jl")
++include("test_mutable_list.jl")
++include("test_multi_dict.jl")
++include("test_circular_buffer.jl")
++include("test_sorting.jl")
++include("test_priority_queue.jl")
++include("test_fenwick.jl")
++include("test_robin_dict.jl")
++include("test_ordered_robin_dict.jl")
++include("test_dibit_vector.jl")
++include("test_swiss_dict.jl")
++include("test_avl_tree.jl")
++include("test_red_black_tree.jl")
++include("test_splay_tree.jl")
+diff --git a/test/test_accumulator.jl b/test/test_accumulator.jl
+index 173553f..8018757 100644
+--- a/test/test_accumulator.jl
++++ b/test/test_accumulator.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_accumulator.jl by eval/items/itemize.jl.
++
++@testitem "Accumulators" setup=[Common] begin
+ # Test of accumulators
+ 
+ @testset "Accumulators" begin
+@@ -274,3 +277,4 @@
+     end
+ 
+ end # @testset Accumulators
++end
+diff --git a/test/test_avl_tree.jl b/test/test_avl_tree.jl
+index 0f4c64b..cd7d61e 100644
+--- a/test/test_avl_tree.jl
++++ b/test/test_avl_tree.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_avl_tree.jl by eval/items/itemize.jl.
++
++@testitem "AVLTree" setup=[Common] begin
+ @testset "AVLTree" begin
+     @testset "inserting values" begin
+         t = AVLTree{Int}()
+@@ -143,3 +146,4 @@
+         @test_throws KeyError sorted_rank(t9, 21)
+     end
+ end
++end
+diff --git a/test/test_binheap.jl b/test/test_binheap.jl
+index 26f2616..4c40ee0 100644
+--- a/test/test_binheap.jl
++++ b/test/test_binheap.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_binheap.jl by eval/items/itemize.jl.
++
++@testitem "BinaryHeaps" setup=[Common] begin
+ # Test of binary heaps
+ 
+ @testset "BinaryHeaps" begin
+@@ -253,3 +256,4 @@
+         end
+     end
+ end # @testset BinaryHeap
++end
+diff --git a/test/test_circ_deque.jl b/test/test_circ_deque.jl
+index b0bd30d..6ed4868 100644
+--- a/test/test_circ_deque.jl
++++ b/test/test_circ_deque.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_circ_deque.jl by eval/items/itemize.jl.
++
++@testitem "CircularDeque" setup=[Common] begin
+ @testset "CircularDeque" begin
+ 
+     @testset "Core Functionality" begin
+@@ -105,5 +108,9 @@
+         end
+     end
+ end
++end
++
++@testsnippet test_circ_deque_1 begin
+ 
+ nothing
++end
+diff --git a/test/test_circular_buffer.jl b/test/test_circular_buffer.jl
+index 24b90ed..22552c2 100644
+--- a/test/test_circular_buffer.jl
++++ b/test/test_circular_buffer.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_circular_buffer.jl by eval/items/itemize.jl.
++
++@testitem "CircularBuffer" setup=[Common] begin
+ @testset "CircularBuffer" begin
+ 
+     @testset "Core Functionality" begin
+@@ -198,3 +201,4 @@
+         end
+     end
+ end
++end
+diff --git a/test/test_default_dict.jl b/test/test_default_dict.jl
+index 50fef4a..93d076f 100644
+--- a/test/test_default_dict.jl
++++ b/test/test_default_dict.jl
+@@ -1,4 +1,10 @@
++# Converted from the original test/test_default_dict.jl by eval/items/itemize.jl.
++
++@testsnippet test_default_dict_1 begin
+ import DataStructures: DefaultDictBase, OrderedDict
++end
++
++@testitem "DefaultDict" setup=[Common, test_default_dict_1] begin
+ 
+ @testset "DefaultDict" begin
+ 
+@@ -225,3 +231,4 @@ import DataStructures: DefaultDictBase, OrderedDict
+     end
+ 
+ end
++end
+diff --git a/test/test_deprecations.jl b/test/test_deprecations.jl
+index 29dbd37..7ce50ed 100644
+--- a/test/test_deprecations.jl
++++ b/test/test_deprecations.jl
+@@ -1,4 +1,10 @@
++# Converted from the original test/test_deprecations.jl by eval/items/itemize.jl.
++
++@testsnippet test_deprecations_1 begin
+ using DataStructures: IntSemiToken
++end
++
++@testitem "Trie: path iterator" setup=[Common, test_deprecations_1] begin
+ 
+ # These are the tests for deprecated features, they should be deleted along with them
+ 
+@@ -17,11 +23,17 @@ using DataStructures: IntSemiToken
+     @test collect(path(t, "ro")) == [t0, t1, t2]
+     @test collect(path(t, "roa")) == [t0, t1, t2]
+ end
++end
++
++@testitem "top" setup=[Common, test_deprecations_1] begin
+ 
+ @testset "top" begin
+     hh = BinaryMinHeap{Float64}([1,2,3])
+     @test top(hh) == 1
+ end
++end
++
++@testsnippet test_deprecations_2 begin
+ 
+ function test_reverse_iter(it::T) where T
+     arr = [i for i in it]
+@@ -33,6 +45,9 @@ function test_reverse_iter(it::T) where T
+ 
+     @test reverse(arr) == [i for i in reverse_iter(it)]
+ end
++end
++
++@testitem "reverse_iter" setup=[Common, test_deprecations_1, test_deprecations_2] begin
+ @testset "reverse_iter" begin
+     @testset "Queue" begin
+         q = Queue{Int}(); push!(q, 1); push!(q, 2)
+@@ -43,6 +58,9 @@ end
+         test_reverse_iter(s)
+     end
+ end
++end
++
++@testitem "Queue enqueue! dequeue!" setup=[Common, test_deprecations_1, test_deprecations_2] begin
+ 
+ @testset "Queue enqueue! dequeue!" begin
+     s = Queue{Int}(5)
+@@ -78,6 +96,9 @@ end
+         @test length(s) == n - i
+     end
+ end
++end
++
++@testitem "PriorityQueue enqueue! dequeue!" setup=[Common, test_deprecations_1, test_deprecations_2] begin
+ 
+ @testset "PriorityQueue enqueue! dequeue!" begin
+     s = PriorityQueue{Int,Int}()
+@@ -107,6 +128,9 @@ end
+         @test length(s) == n - i
+     end
+ end
++end
++
++@testitem "peek" setup=[Common, test_deprecations_1, test_deprecations_2] begin
+ 
+ @testset "peek" begin
+     pq = PriorityQueue{Int,Int}()
+@@ -118,6 +142,9 @@ end
+     push!(pq, 1 => 1)
+     @test peek(pq) == (1=>1)
+ end
++end
++
++@testitem "insert!" setup=[Common, test_deprecations_1, test_deprecations_2] begin
+ 
+ @testset "insert!" begin
+     # issues 479 and 767: deprecate insert! (in favor of push_return_semitoken!)
+@@ -133,3 +160,4 @@ end
+     @test deref_key((s4,startof(s4))) == 3
+     @test deref_key((s4,endof(s4))) == 4
+ end
++end
+diff --git a/test/test_deque.jl b/test/test_deque.jl
+index ada4912..8a62d89 100644
+--- a/test/test_deque.jl
++++ b/test/test_deque.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_deque.jl by eval/items/itemize.jl.
++
++@testitem "Deque" setup=[Common] begin
+ @testset "Deque" begin
+     @testset "empty dequeue" begin
+         @testset "empty dequeue 1" begin
+@@ -237,3 +240,4 @@
+         end
+     end
+ end # @testset Deque
++end
+diff --git a/test/test_dibit_vector.jl b/test/test_dibit_vector.jl
+index e07651e..6b28898 100644
+--- a/test/test_dibit_vector.jl
++++ b/test/test_dibit_vector.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_dibit_vector.jl by eval/items/itemize.jl.
++
++@testitem "DiBitVectors" setup=[Common] begin
+ @testset "DiBitVectors" begin
+     d0 = DiBitVector()
+     d1 = DiBitVector(10)
+@@ -56,3 +59,4 @@
+     @test_throws BoundsError d3[99991]
+ end
+ 
++end
+diff --git a/test/test_disjoint_set.jl b/test/test_disjoint_set.jl
+index 2b7c8e7..60b8df5 100644
+--- a/test/test_disjoint_set.jl
++++ b/test/test_disjoint_set.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_disjoint_set.jl by eval/items/itemize.jl.
++
++@testitem "DisjointSet" setup=[Common] begin
+ @testset "DisjointSet" begin
+ 
+     @testset "IntDisjointSet" begin
+@@ -194,3 +197,4 @@
+         @test typeof(DisjointSet(1:10)) <: DisjointSets
+     end
+ end # @testset DisjointSet
++end
+diff --git a/test/test_fenwick.jl b/test/test_fenwick.jl
+index cf517e5..e21bb86 100644
+--- a/test/test_fenwick.jl
++++ b/test/test_fenwick.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_fenwick.jl by eval/items/itemize.jl.
++
++@testitem "Fenwick Tree" setup=[Common] begin
+ @testset "Fenwick Tree" begin
+     @testset "initialisation" begin
+         f1 = FenwickTree{Float64}(5)
+@@ -39,3 +42,4 @@
+     end
+ 
+ end
++end
+diff --git a/test/test_int_set.jl b/test/test_int_set.jl
+index e02a12a..f9b53e9 100644
+--- a/test/test_int_set.jl
++++ b/test/test_int_set.jl
+@@ -1,5 +1,11 @@
++# Converted from the original test/test_int_set.jl by eval/items/itemize.jl.
++
++@testsnippet test_int_set_1 begin
+ using DataStructures, Test
+ import DataStructures: IntSet
++end
++
++@testitem "IntSet" setup=[Common, test_int_set_1] begin
+ 
+ @testset "IntSet" begin
+     @testset "Construction, collect" begin
+@@ -375,3 +381,4 @@ import DataStructures: IntSet
+ 
+ 
+ end # @testset IntSet
++end
+diff --git a/test/test_list.jl b/test/test_list.jl
+index 389d481..84c7db9 100644
+--- a/test/test_list.jl
++++ b/test/test_list.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_list.jl by eval/items/itemize.jl.
++
++@testitem "LinkedList" setup=[Common] begin
+ @testset "LinkedList" begin
+ 
+     @testset "basic tests" begin
+@@ -122,3 +125,4 @@
+     end
+ 
+ end # @testset LinkedList
++end
+diff --git a/test/test_minmax_heap.jl b/test/test_minmax_heap.jl
+index 1c2a67b..e98fe18 100644
+--- a/test/test_minmax_heap.jl
++++ b/test/test_minmax_heap.jl
+@@ -1,6 +1,12 @@
++# Converted from the original test/test_minmax_heap.jl by eval/items/itemize.jl.
++
++@testsnippet test_minmax_heap_1 begin
+ # tests for min-max heaps
+ using DataStructures: _make_binary_minmax_heap, is_minmax_heap, children_and_grandchildren
+ using Base.Order: Forward, Reverse
++end
++
++@testitem "Binary MinMax Heaps" setup=[Common, test_minmax_heap_1] begin
+ 
+ @testset "Binary MinMax Heaps" begin
+ 
+@@ -180,3 +186,4 @@ using Base.Order: Forward, Reverse
+ 
+     end
+ end
++end
+diff --git a/test/test_multi_dict.jl b/test/test_multi_dict.jl
+index 91b9d93..c546a46 100644
+--- a/test/test_multi_dict.jl
++++ b/test/test_multi_dict.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_multi_dict.jl by eval/items/itemize.jl.
++
++@testitem "MultiDict" setup=[Common] begin
+ @testset "MultiDict" begin
+ 
+     @testset "Constructors" begin
+@@ -132,3 +135,4 @@
+     end
+ 
+ end # @testset MultiDict
++end
+diff --git a/test/test_mutable_binheap.jl b/test/test_mutable_binheap.jl
+index 1d64e5a..0b6559b 100644
+--- a/test/test_mutable_binheap.jl
++++ b/test/test_mutable_binheap.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_mutable_binheap.jl by eval/items/itemize.jl.
++
++@testsnippet test_mutable_binheap_1 begin
+ # Test of binary heaps
+ 
+ # auxiliary functions
+@@ -49,6 +52,9 @@ function verify_heap(h::MutableBinaryHeap{VT,O}) where {VT,O}
+     end
+     return true
+ end
++end
++
++@testitem "MutableBinheap" setup=[Common, test_mutable_binheap_1] begin
+ 
+ @testset "MutableBinheap" begin
+ 
+@@ -369,3 +375,4 @@ end
+         end
+     end
+ end # @testset MutableBinheap
++end
+diff --git a/test/test_mutable_list.jl b/test/test_mutable_list.jl
+index d3bf749..8352ad2 100644
+--- a/test/test_mutable_list.jl
++++ b/test/test_mutable_list.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_mutable_list.jl by eval/items/itemize.jl.
++
++@testitem "MutableLinkedList" setup=[Common] begin
+ @testset "MutableLinkedList" begin
+ 
+     @testset "empty list" begin
+@@ -204,3 +207,4 @@
+         end
+     end
+ end
++end
+diff --git a/test/test_ordered_robin_dict.jl b/test/test_ordered_robin_dict.jl
+index 7303043..a9efe25 100644
+--- a/test/test_ordered_robin_dict.jl
++++ b/test/test_ordered_robin_dict.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_ordered_robin_dict.jl by eval/items/itemize.jl.
++
++@testitem "OrderedRobinDict" setup=[Common] begin
+ @testset "OrderedRobinDict" begin
+ 
+     @testset "Constructors" begin
+@@ -433,3 +436,4 @@
+     end
+ 
+ end # @testset OrderedRobinDict
++end
+diff --git a/test/test_priority_queue.jl b/test/test_priority_queue.jl
+index f5804e0..65ce34a 100644
+--- a/test/test_priority_queue.jl
++++ b/test/test_priority_queue.jl
+@@ -1,6 +1,12 @@
++# Converted from the original test/test_priority_queue.jl by eval/items/itemize.jl.
++
++@testsnippet test_priority_queue_1 begin
+ # This was formerly a part of Julia. License is MIT: http://julialang.org/license
+ 
+ import Base.Order.Reverse
++end
++
++@testitem "PriorityQueue" setup=[Common, test_priority_queue_1] begin
+ 
+ 
+ @testset "PriorityQueue" begin
+@@ -424,3 +430,4 @@ import Base.Order.Reverse
+         end
+     end
+ end # @testset "PriorityQueue"
++end
+diff --git a/test/test_queue.jl b/test/test_queue.jl
+index 6c6c4c9..e5ff8fe 100644
+--- a/test/test_queue.jl
++++ b/test/test_queue.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_queue.jl by eval/items/itemize.jl.
++
++@testitem "Queue" setup=[Common] begin
+ @testset "Queue" begin
+ 
+     @testset "Constructors" begin
+@@ -107,3 +110,4 @@
+     end
+ 
+ end # @testset Queue
++end
+diff --git a/test/test_red_black_tree.jl b/test/test_red_black_tree.jl
+index 2890432..7eeb3b6 100644
+--- a/test/test_red_black_tree.jl
++++ b/test/test_red_black_tree.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_red_black_tree.jl by eval/items/itemize.jl.
++
++@testitem "RBTree" setup=[Common] begin
+ @testset "RBTree" begin
+     @testset "inserting values" begin
+         t = RBTree{Int}()
+@@ -132,4 +135,5 @@
+ 
+         @test minimum_node(t8, t8.nil) === t8.nil
+     end
+-end
+\ No newline at end of file
++end
++end
+diff --git a/test/test_robin_dict.jl b/test/test_robin_dict.jl
+index 909ac34..8915e1c 100644
+--- a/test/test_robin_dict.jl
++++ b/test/test_robin_dict.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_robin_dict.jl by eval/items/itemize.jl.
++
++@testitem "Constructors (test_robin_dict.jl:1)" setup=[Common] begin
+ @testset "Constructors" begin
+     h1 = RobinDict()
+     @test length(h1) == 0
+@@ -10,6 +13,9 @@
+     @test keytype(h1) == Any
+     @test valtype(h1) == Any
+ end
++end
++
++@testitem "RobinDict" setup=[Common] begin
+ 
+ @testset "RobinDict" begin
+     h = RobinDict()
+@@ -71,6 +77,9 @@ end
+     # test rethrow of error in ctor
+     @test_throws DomainError RobinDict((sqrt(p[1]), sqrt(p[2])) for p in zip(-1:2, -1:2))
+ end
++end
++
++@testitem "RobinDict on pairs" setup=[Common] begin
+ 
+ @testset "RobinDict on pairs" begin
+ 	let x = RobinDict(3=>3, 5=>5, 8=>8, 6=>6)
+@@ -94,6 +103,9 @@ end
+     @test d == RobinDict(1=>1, 2=>2, 3=>3)
+     @test eltype(d) == Pair{Int,Int}
+ end
++end
++
++@testitem "KeyError (test_robin_dict.jl:98)" setup=[Common] begin
+ 
+ @testset "KeyError" begin
+     let z = RobinDict()
+@@ -109,6 +121,9 @@ end
+     h = RobinDict{Char, Int}()
+     @test_throws KeyError h[0.01] 
+ end
++end
++
++@testitem "Filter function (test_robin_dict.jl:113)" setup=[Common] begin
+ 
+ @testset "Filter function" begin
+     _d = RobinDict("a"=>0)
+@@ -123,6 +138,9 @@ end
+         @test h[i] == i
+     end
+ end
++end
++
++@testitem "typeof (test_robin_dict.jl:127)" setup=[Common] begin
+ 
+ @testset "typeof" begin
+     d = RobinDict(((1, 2), (3, 4)))
+@@ -157,6 +175,9 @@ end
+     @test d == d2 == d3
+     @test typeof(d) == typeof(d2) == typeof(d3) == RobinDict{Any,Any}
+ end
++end
++
++@testitem "type of RobinDict constructed from varargs of Pairs" setup=[Common] begin
+ 
+ @testset "type of RobinDict constructed from varargs of Pairs" begin
+     @test RobinDict(1=>1, 2=>2.0) isa RobinDict{Int,Real}
+@@ -170,6 +191,9 @@ end
+         @test RobinDict(T()=>1, 2=>2) isa RobinDict{Union{Int,T},Int}
+     end
+ end
++end
++
++@testitem "equality (test_robin_dict.jl:174)" setup=[Common] begin
+ 
+ @testset "equality" for eq in (isequal, ==)
+     @test  eq(RobinDict(), RobinDict())
+@@ -218,6 +242,9 @@ end
+     @test !eq(RobinDict(1 => 2), RobinDict("dog" => "bone"))
+     @test eq(RobinDict{Int,Int}(), RobinDict{AbstractString,AbstractString}())
+ end
++end
++
++@testitem "equality special cases (test_robin_dict.jl:222)" setup=[Common] begin
+ 
+ @testset "equality special cases" begin
+     @test RobinDict(1=>0.0) == RobinDict(1=>-0.0)
+@@ -238,6 +265,9 @@ end
+     @test RobinDict(missing=>1) == RobinDict(missing=>1)
+     @test isequal(RobinDict(missing=>1), RobinDict(missing=>1))
+ end
++end
++
++@testitem "get! (test_robin_dict.jl:242)" setup=[Common] begin
+ 
+ @testset "get!" begin
+     f(x) = x^2
+@@ -267,6 +297,9 @@ end
+         @test get(d, i, nothing) == i
+     end
+ end
++end
++
++@testitem "push! (test_robin_dict.jl:271)" setup=[Common] begin
+ 
+ @testset "push!" begin
+     d = RobinDict()
+@@ -281,6 +314,9 @@ end
+     @test d['f'] == 6
+     @test length(d) == 6
+ end
++end
++
++@testitem "pop! (test_robin_dict.jl:285)" setup=[Common] begin
+ 
+ @testset "pop!" begin
+     d = RobinDict(1=>2, 3=>4)
+@@ -290,6 +326,9 @@ end
+     @test pop!(d) == (3=>4)
+     @test_throws ArgumentError pop!(d)
+ end
++end
++
++@testitem "keys as a set (test_robin_dict.jl:294)" setup=[Common] begin
+ 
+ @testset "keys as a set" begin
+     d = RobinDict(1=>2, 3=>4)
+@@ -301,6 +340,9 @@ end
+     end
+     @test Set(string(k) for k in keys(d)) == Set(["1","3"])
+ end
++end
++
++@testitem "find (test_robin_dict.jl:305)" setup=[Common] begin
+ 
+ @testset "find" begin
+     @test findall(isequal(1), RobinDict(:a=>1, :b=>2)) == [:a]
+@@ -313,6 +355,9 @@ end
+     @test findfirst(isequal(1), RobinDict()) === nothing
+     @test findfirst(isequal(1), RobinDict(:a=>2, :b=>3)) === nothing
+ end
++end
++
++@testitem "haskey (test_robin_dict.jl:317)" setup=[Common] begin
+ 
+ @testset "haskey" begin
+     h = RobinDict(1=>2, 2=>3)
+@@ -321,6 +366,9 @@ end
+     @test haskey(h, 3) == false
+     @test haskey(h, "1") == false
+ end
++end
++
++@testitem "getkey (test_robin_dict.jl:325)" setup=[Common] begin
+ 
+ @testset "getkey" begin
+     h = RobinDict(1=>2, 3 => 6, 5=>10)
+@@ -328,6 +376,9 @@ end
+     @test getkey(h, 4, 6) == 6
+     @test getkey(h, "1", 8) == 8
+ end
++end
++
++@testitem "empty (test_robin_dict.jl:332)" setup=[Common] begin
+ 
+ @testset "empty" begin
+     h = RobinDict()
+@@ -343,17 +394,26 @@ end
+       @test !haskey(h, i)
+     end
+ end
++end
++
++@testitem "ArgumentError (test_robin_dict.jl:347)" setup=[Common] begin
+ 
+ @testset "ArgumentError" begin
+     @test_throws ArgumentError RobinDict(0)
+     @test_throws ArgumentError RobinDict([1])
+     @test_throws ArgumentError RobinDict([(1,2),0])
+ end
++end
++
++@testitem "empty tuple (test_robin_dict.jl:353)" setup=[Common] begin
+ 
+ @testset "empty tuple" begin
+     h = RobinDict(())
+     @test length(h) == 0
+ end
++end
++
++@testitem "merge" setup=[Common] begin
+ 
+ @testset "merge" begin
+     h1 = RobinDict("a" => 1, "b" => 2)
+@@ -366,6 +426,9 @@ end
+     @test d["c"] == 3
+     @test d["d"] == 4
+ end
++end
++
++@testitem "merge with combine function" setup=[Common] begin
+ 
+ @testset "merge with combine function" begin
+     h1 = RobinDict("a" => 1, "b" => 2)
+@@ -376,6 +439,9 @@ end
+     @test d["a"] == 1
+     @test d["c"] == 4
+ end
++end
++
++@testitem "invariants" setup=[Common] begin
+ 
+ @testset "invariants" begin
+     # Functions which are not exported, but are required for checking invariants
+@@ -481,3 +547,4 @@ end
+         @test h.idxfloor == get_idxfloor(h) == 0
+     end
+ end
++end
+diff --git a/test/test_sorted_containers.jl b/test/test_sorted_containers.jl
+index 4337f79..e6a54c0 100644
+--- a/test/test_sorted_containers.jl
++++ b/test/test_sorted_containers.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_sorted_containers.jl by eval/items/itemize.jl.
++
++@testsnippet test_sorted_containers_1 begin
+ using Base: Ordering, Forward, Reverse, ForwardOrdering, ReverseOrdering
+ using DataStructures: IntSemiToken
+ import Base.lt
+@@ -2035,6 +2038,9 @@ function testSortedAllocs()
+     my_assert(x == 0)
+     true
+ end
++end
++
++@testitem "SortedContainers" setup=[Common, test_sorted_containers_1] begin
+ 
+ @testset "SortedContainers" begin
+     @test testSortedDictBasic()
+@@ -2118,3 +2124,4 @@ end
+         end
+     end
+ end
++end
+diff --git a/test/test_sorting.jl b/test/test_sorting.jl
+index 173bb11..ea62c0b 100644
+--- a/test/test_sorting.jl
++++ b/test/test_sorting.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_sorting.jl by eval/items/itemize.jl.
++
++@testitem "DictionarySorting" setup=[Common] begin
+ @testset "DictionarySorting" begin
+     @testset "Core Functionality" begin
+         forward = OrderedDict(zip('a':'z', 26:-1:1))
+@@ -35,3 +38,4 @@
+         @test sort(OrderedDict(k=>string(k) for k in 1:3))[1] == "1"
+     end
+ end
++end
+diff --git a/test/test_sparse_int_set.jl b/test/test_sparse_int_set.jl
+index d64bb6d..c1bcf06 100644
+--- a/test/test_sparse_int_set.jl
++++ b/test/test_sparse_int_set.jl
+@@ -1,5 +1,11 @@
++# Converted from the original test/test_sparse_int_set.jl by eval/items/itemize.jl.
++
++@testsnippet test_sparse_int_set_1 begin
+ using DataStructures, Test
+ import DataStructures: SparseIntSet, IntSet
++end
++
++@testitem "SparseIntSet" setup=[Common, test_sparse_int_set_1] begin
+ 
+ @testset "SparseIntSet" begin
+     @testset "Construction, collect" begin
+@@ -235,3 +241,4 @@ import DataStructures: SparseIntSet, IntSet
+ 
+ 
+ end
++end
+diff --git a/test/test_splay_tree.jl b/test/test_splay_tree.jl
+index bcd4041..2068c1d 100644
+--- a/test/test_splay_tree.jl
++++ b/test/test_splay_tree.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_splay_tree.jl by eval/items/itemize.jl.
++
++@testitem "SplayTree" setup=[Common] begin
+ @testset "SplayTree" begin
+     @testset "pushing values" begin
+         t = SplayTree{Int}()
+@@ -131,4 +134,5 @@
+             node = node.rightChild
+         end
+     end
+-end
+\ No newline at end of file
++end
++end
+diff --git a/test/test_stack.jl b/test/test_stack.jl
+index 95b914f..a050740 100644
+--- a/test/test_stack.jl
++++ b/test/test_stack.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_stack.jl by eval/items/itemize.jl.
++
++@testitem "Stacks" setup=[Common] begin
+ @testset "Stacks" begin
+ 
+     @testset "Constructors" begin
+@@ -101,3 +104,4 @@
+     end
+ 
+ end # @testset Stack
++end
+diff --git a/test/test_swiss_dict.jl b/test/test_swiss_dict.jl
+index 561807e..31c13bd 100644
+--- a/test/test_swiss_dict.jl
++++ b/test/test_swiss_dict.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_swiss_dict.jl by eval/items/itemize.jl.
++
++@testitem "Constructors (test_swiss_dict.jl:1)" setup=[Common] begin
+ @testset "Constructors" begin
+     h1 = SwissDict()
+     @test length(h1) == 0
+@@ -10,6 +13,9 @@
+     @test keytype(h1) == Any
+     @test valtype(h1) == Any
+ end
++end
++
++@testitem "SwissDict" setup=[Common] begin
+ 
+ @testset "SwissDict" begin
+     h = SwissDict()
+@@ -71,6 +77,9 @@ end
+     # test rethrow of error in ctor
+     @test_throws DomainError SwissDict((sqrt(p[1]), sqrt(p[2])) for p in zip(-1:2, -1:2))
+ end
++end
++
++@testitem "SwissDict on pairs" setup=[Common] begin
+ 
+ @testset "SwissDict on pairs" begin
+ 	let x = SwissDict(3=>3, 5=>5, 8=>8, 6=>6)
+@@ -94,6 +103,9 @@ end
+     @test d == SwissDict(1=>1, 2=>2, 3=>3)
+     @test eltype(d) == Pair{Int,Int}
+ end
++end
++
++@testitem "KeyError (test_swiss_dict.jl:98)" setup=[Common] begin
+ 
+ @testset "KeyError" begin
+     let z = SwissDict()
+@@ -106,6 +118,9 @@ end
+         @test get_KeyError
+     end
+ end
++end
++
++@testitem "Filter function (test_swiss_dict.jl:110)" setup=[Common] begin
+ 
+ @testset "Filter function" begin
+     _d = SwissDict("a"=>0)
+@@ -120,6 +135,9 @@ end
+         @test h[i] == i
+     end
+ end
++end
++
++@testitem "typeof (test_swiss_dict.jl:124)" setup=[Common] begin
+ 
+ @testset "typeof" begin
+     d = SwissDict(((1, 2), (3, 4)))
+@@ -154,6 +172,9 @@ end
+     @test d == d2 == d3
+     @test typeof(d) == typeof(d2) == typeof(d3) == SwissDict{Any,Any}
+ end
++end
++
++@testitem "type of SwissDict constructed from varargs of Pairs" setup=[Common] begin
+ 
+ @testset "type of SwissDict constructed from varargs of Pairs" begin
+     @test SwissDict(1=>1, 2=>2.0) isa SwissDict{Int,Real}
+@@ -167,6 +188,9 @@ end
+         @test SwissDict(T()=>1, 2=>2) isa SwissDict{Union{Int,T},Int}
+     end
+ end
++end
++
++@testitem "equality (test_swiss_dict.jl:171)" setup=[Common] begin
+ 
+ @testset "equality" for eq in (isequal, ==)
+     @test  eq(SwissDict(), SwissDict())
+@@ -215,6 +239,9 @@ end
+     @test !eq(SwissDict(1 => 2), SwissDict("dog" => "bone"))
+     @test eq(SwissDict{Int,Int}(), SwissDict{AbstractString,AbstractString}())
+ end
++end
++
++@testitem "equality special cases (test_swiss_dict.jl:219)" setup=[Common] begin
+ 
+ @testset "equality special cases" begin
+     @test SwissDict(1=>0.0) == SwissDict(1=>-0.0)
+@@ -235,6 +262,9 @@ end
+     @test SwissDict(missing=>1) == SwissDict(missing=>1)
+     @test isequal(SwissDict(missing=>1), SwissDict(missing=>1))
+ end
++end
++
++@testitem "get! (test_swiss_dict.jl:239)" setup=[Common] begin
+ 
+ @testset "get!" begin 
+     f(x) = x^2
+@@ -261,6 +291,9 @@ end
+     @test get!(d1, 1, 'b') == 'a'
+     @test get!(d1, 2, 'c') == 'c'
+ end
++end
++
++@testitem "push! (test_swiss_dict.jl:265)" setup=[Common] begin
+ 
+ @testset "push!" begin
+     d = SwissDict()
+@@ -275,6 +308,9 @@ end
+     @test d['f'] == 6
+     @test length(d) == 6
+ end
++end
++
++@testitem "pop! (test_swiss_dict.jl:279)" setup=[Common] begin
+ 
+ @testset "pop!" begin
+     d = SwissDict(1=>2, 3=>4)
+@@ -284,6 +320,9 @@ end
+     @test pop!(d) == (3=>4)
+     @test_throws ArgumentError pop!(d)
+ end
++end
++
++@testitem "keys as a set (test_swiss_dict.jl:288)" setup=[Common] begin
+ 
+ @testset "keys as a set" begin
+     d = SwissDict(1=>2, 3=>4)
+@@ -295,6 +334,9 @@ end
+     end
+     @test Set(string(k) for k in keys(d)) == Set(["1","3"])
+ end
++end
++
++@testitem "find (test_swiss_dict.jl:299)" setup=[Common] begin
+ 
+ @testset "find" begin
+     @test findall(isequal(1), SwissDict(:a=>1, :b=>2)) == [:a]
+@@ -307,6 +349,9 @@ end
+     @test findfirst(isequal(1), SwissDict()) === nothing
+     @test findfirst(isequal(1), SwissDict(:a=>2, :b=>3)) === nothing
+ end
++end
++
++@testitem "haskey (test_swiss_dict.jl:311)" setup=[Common] begin
+ 
+ @testset "haskey" begin
+     h = SwissDict(1=>2, 2=>3)
+@@ -315,6 +360,9 @@ end
+     @test haskey(h, 3) == false
+     @test !haskey(h, "1")
+ end
++end
++
++@testitem "getkey (test_swiss_dict.jl:319)" setup=[Common] begin
+ 
+ @testset "getkey" begin
+     h = SwissDict(1=>2, 3 => 6, 5=>10)
+@@ -322,6 +370,9 @@ end
+     @test getkey(h, 4, 6) == 6
+     @test getkey(h, "1", 8) == 8
+ end
++end
++
++@testitem "ArgumentError (test_swiss_dict.jl:327)" setup=[Common] begin
+ 
+ 
+ @testset "ArgumentError" begin
+@@ -329,11 +380,17 @@ end
+     @test_throws ArgumentError SwissDict([1])
+     @test_throws ArgumentError SwissDict([(1,2),0])
+ end
++end
++
++@testitem "empty tuple (test_swiss_dict.jl:333)" setup=[Common] begin
+ 
+ @testset "empty tuple" begin
+     h = SwissDict(())
+     @test length(h) == 0
+ end
++end
++
++@testitem "empty (test_swiss_dict.jl:338)" setup=[Common] begin
+ 
+ @testset "empty" begin
+     h = SwissDict()
+@@ -346,3 +403,4 @@ end
+     @test length(h) == 0
+     @test length(h.keys) == length(h.vals) == prev_sz
+ end
++end
+diff --git a/test/test_trie.jl b/test/test_trie.jl
+index bce5ca5..53fa39f 100644
+--- a/test/test_trie.jl
++++ b/test/test_trie.jl
+@@ -1,3 +1,6 @@
++# Converted from the original test/test_trie.jl by eval/items/itemize.jl.
++
++@testitem "Trie" setup=[Common] begin
+ @testset "Trie" begin
+     @testset "Core Functionality" begin
+         t = Trie{Char,Int}()
+@@ -79,3 +82,4 @@
+         @test find_prefixes(t, 1:3) == [1:2]
+     end
+ end # @testset Trie
++end

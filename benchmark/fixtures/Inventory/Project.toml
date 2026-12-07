@@ -1,0 +1,15 @@
+name = "Inventory"
+uuid = "e09158bb-d67c-4202-86e5-9384ca2453d3"
+version = "0.1.0"
+
+[extras]
+Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
+REPL = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
+RegressionTestSelector = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+RegressionTestSelector = {path = "../../.."}
+
+[targets]
+test = ["Markdown", "REPL", "RegressionTestSelector", "Test"]

@@ -1,0 +1,8 @@
+[deps]
+RegressionTestSelector = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+RegressionTestSelectorBenchmark = "963f7936-4577-4080-85cd-9725c6056a76"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+RegressionTestSelector = {path = "../.."}
+RegressionTestSelectorBenchmark = {path = ".."}

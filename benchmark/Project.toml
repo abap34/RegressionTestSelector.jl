@@ -1,0 +1,18 @@
+name = "RegressionTestSelectorBenchmark"
+uuid = "963f7936-4577-4080-85cd-9725c6056a76"
+authors = ["abap34 <abap0002@gmail.com>"]
+version = "0.1.0-DEV"
+
+[deps]
+ArgParse = "c7e460c6-2fb9-53a9-8c5b-16f535851c63"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+RegressionTestSelector = "968770ce-4f49-438f-9c1a-bedf8c449e48"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+
+[sources]
+RegressionTestSelector = {path = ".."}
+
+[compat]
+ArgParse = "1.2"
+julia = "1.15"
