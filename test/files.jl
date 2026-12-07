@@ -36,6 +36,9 @@ end
         "Artifacts.toml", "LocalPreferences.toml", "README.md", "docs/Project.toml", "test/sub/Project.toml", "A.jl")
         @test !R.followed_file(path)
     end
+    # A manifest of another version of Julia is not read by this one.
+    other = string("Manifest-v", VERSION.major, ".", VERSION.minor + 1, ".toml")
+    @test !R.followed_file(other)
     @test R.is_test_code("test/runtests.jl") && R.is_test_code("test/sub/a.jl")
     @test !R.is_test_code("test/data.txt") && !R.is_test_code("src/A.jl")
 end

@@ -19,16 +19,17 @@ const PROJECT_FILE = "Project.toml"
 const JULIA_PROJECT_FILE = "JuliaProject.toml"
 const PROJECT_FILES = (JULIA_PROJECT_FILE, PROJECT_FILE)
 
-# The files of an environment, which the test process compares by the packages it loads.
-const ENVIRONMENT_FILES = (PROJECT_FILE, JULIA_PROJECT_FILE, "Manifest.toml", "JuliaManifest.toml")
-const VERSIONED_MANIFEST = r"^(Julia)?Manifest-v[0-9.]+\.toml$"
+# The files of an environment that this Julia reads, which the test process
+# compares by the packages it loads: a manifest of another version of Julia
+# is not one of them.
+const ENVIRONMENT_FILES = (Base.project_names..., Base.manifest_names...)
 
 # The directory of a version control system, which is not part of the package.
 const VCS_DIRECTORY = ".git"
 
 const JULIA_EXTENSION = ".jl"
 
-is_environment_file(name::AbstractString) = name in ENVIRONMENT_FILES || occursin(VERSIONED_MANIFEST, name)
+is_environment_file(name::AbstractString) = name in ENVIRONMENT_FILES
 
 # The project file of the package in `dir`, the first of `PROJECT_FILES`
 # that is there, as Julia reads it; or nothing.
