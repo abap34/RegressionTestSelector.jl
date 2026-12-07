@@ -1,7 +1,8 @@
 @testsnippet Decisions begin
     # A recording of one test item `i`, which used the method 1 and the call
-    # signature 1, after the snippet S, and passed; its code means `P.f`,
-    # which it finds through `using P`, and `x` of its snippet.
+    # signature 1, and for whose code inference made the lookup 1, after the
+    # snippet S, and passed; its code means `P.f`, which it finds through
+    # `using P`, and `x` of its snippet.
     test_item(; noskip=false, body=:(@test f(x) == 1)) = R.Item("i", "t.jl", 1, [:S], noskip, Expr(:block, body))
     # What the code of the test item means: `P.f`, found through `using P`.
     const MEANS_F = R.CodeNames([Q(:P, :f)], [:f], [(:P,)], R.Query[])
@@ -12,14 +13,17 @@
         return R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, (:P,), [Q(:P, :T), Q(:P, :f)])],
             signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", [Q(:P, :T), Q(:P, :f)])],
             snippets=Dict(:S => "x = 1"), items,
-            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]]),))
+            records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]]),
+                R.Dispatch() => R.DispatchRecord(
+                    [R.RecordedSignature(R.FUNCTION, "typeof(Base.ndims)", "Tuple{typeof(Base.ndims), AbstractVector{Int64}}")],
+                    [[1] for _ in items], Int[], ["typeof(Base.ndims)"])))
     end
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
     # What the handlers of the core and the definitions and exports found.
-    dispatch(; changed=Int[], reached=Int[]) = R.Dispatch() => R.DispatchChanges(
+    dispatch(; changed=Int[], reached=Int[], matched=Int[]) = R.Dispatch() => R.DispatchChanges(
         R.MethodChanges(Set(changed), Pair{String,Method}[]), Dict{String,Vector{Method}}(), Set{Int}(), Set(reached),
-        R.TypeReader(NAMES), NAMES)
+        Set(matched), R.TypeReader(NAMES), NAMES)
     definitions(; touched_methods=Int[], touched_signatures=Int[], types=Set{R.QualifiedName}()) = R.Definitions() =>
         R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(), R.Touched(Set(touched_methods), Set(touched_signatures), types))
     # The names `names` whose export changed, which `using` brings in
@@ -58,6 +62,8 @@ end
     @test startswith(why(dispatch(changed=[1])), "uses a changed method: P.f(::P.T) (src/P.jl:3)")
     @test why(dispatch(changed=[2])) == ""       # a method that it did not use
     @test why(dispatch(reached=[1])) == "its calls may reach an added method"
+    @test why(dispatch(matched=[1])) == "inference of its code made a lookup that an added method may match"
+    @test why(dispatch(matched=[2])) == ""      # a lookup that it did not make
     @test why(definitions(touched_methods=[1])) == "uses a method that reads a changed type or constant: P.f(::P.T)"
     @test why(definitions(touched_signatures=[1])) == "its calls involve a changed type"
     @test why(definitions(types=Set([Q(:P, :f)]))) == "its code names a name that a changed type or constant reaches"

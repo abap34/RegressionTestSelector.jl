@@ -36,6 +36,53 @@ function own_callee(t::Target, @nospecialize(sig))
     return body isa DataType && own_module(t, body.name.module)
 end
 
+# The callee of a signature as a type of its own, with the variables of the
+# signature that it names: `Type{T} where T<:Number` of the constructor
+# `(::Type{T})(x) where T<:Number`.
+whole_callee(@nospecialize(sig)) = Base.rewrap_unionall(callee_type(sig), sig)
+
+"""
+    leaf_callee(callee) -> Bool
+
+Whether no type but `callee` itself and `Union{}` is below it: a concrete
+type (`typeof(ndims)`), or the type of one type (`Type{Int}`).  A method
+meets a lookup of a leaf callee only when the callee of the method is above
+it.
+"""
+leaf_callee(@nospecialize(c)) = isconcretetype(c) || (Base.isType(c) && !Base.has_free_typevars(c))
+
+"""
+    extended_callees(t, own) -> Vector{Any}
+
+The callees of the methods `own` of the package that a call reaches without
+a type or function of the package, of a package that it depends on
+directly, or of the tests (`always_involved`): the functions of other
+modules that the package extends (`typeof(Base.size)` of `Base.size(b::Box)`),
+each once.
+"""
+function extended_callees(t::Target, own::Vector{Method})
+    callees = Any[]
+    for m in own
+        c = whole_callee(m.sig)
+        always_involved(t, c) || c in callees || push!(callees, c)
+    end
+    return callees
+end
+
+"""
+    lookup_kept(extended, callee) -> Bool
+
+Whether a recording keeps an abstract lookup of `callee` that does not
+involve the package (`note_lookup!`), given the callees that the package
+extends (`extended_callees`).  A method that is added later meets the lookup
+only if its own callee meets `callee`.  A lookup of a leaf callee
+(`leaf_callee`) is kept when the package extends the callee: a method that
+is added to a callee that the package did not extend may meet a lookup that
+was not kept, and runs every test item (`lookups_kept`).  Any other lookup
+is kept.
+"""
+lookup_kept(extended::Vector{Any}, @nospecialize(callee)) = !leaf_callee(callee) || any(e -> callee <: e, extended)
+
 """
     RecordedSignature
 

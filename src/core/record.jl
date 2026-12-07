@@ -125,6 +125,38 @@ function end_item!(r::Recorder, m::Module)
 end
 
 """
+    SignatureTable(names)
+
+Recorded call signatures (`RecordedSignature`), each once by its text, as
+`names` names them; with the types already named, by identity.
+"""
+struct SignatureTable
+    names::Names
+    signatures::Vector{RecordedSignature}
+    id_of_text::Dict{String,Int}
+    id_of_type::IdDict{Any,Int}
+end
+
+SignatureTable(names::Names) = SignatureTable(names, RecordedSignature[], Dict{String,Int}(), IdDict{Any,Int}())
+
+# The index of the recorded signature `s` in the table, which it joins if no
+# signature of its text is there.
+function text_id!(table::SignatureTable, s::RecordedSignature)
+    get!(table.id_of_text, s.text) do
+        push!(table.signatures, s)
+        length(table.signatures)
+    end
+end
+
+# The index of the signature `sig` in the table: each type is named once,
+# and two types with the same text are one signature.
+type_id!(table::SignatureTable, @nospecialize(sig)) =
+    memo!(sig -> text_id!(table, RecordedSignature(table.names, sig)), table.id_of_type, sig)
+
+# The indices of the signatures `sigs`, sorted, each once.
+type_ids!(table::SignatureTable, sigs) = sort!(unique!(Int[type_id!(table, sig) for sig in sigs]))
+
+"""
     RecordedRun
 
 What a recording run found, which each handler keeps what it needs of
@@ -132,9 +164,10 @@ What a recording run found, which each handler keeps what it needs of
 tests began, what the recording assumed, the definitions of the package
 that are not methods and what the names of its top-level code meant (read
 when the tests began), the methods of the package (`methods`, by the index
-of the recording), the test items and what each reached (`uses`), and the
+of the recording), the test items and what each reached (`uses`), the
 recorded methods and call signatures that the code that ran when the
-package loaded may have run.
+package loaded may have run, with the abstract lookups that inference made
+for it (`loaded_lookups`); and the names of this process.
 """
 struct RecordedRun
     target::Target
@@ -147,6 +180,8 @@ struct RecordedRun
     uses::Vector{Uses}
     loaded_methods::Vector{Int}
     loaded_calls::Vector{Int}
+    loaded_lookups::Vector{RecordedSignature}
+    names::Names
 end
 
 """
@@ -173,17 +208,8 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
                            String(m.file), m.line, fullname(m.module), type_names(t, m.sig), own_callee(t, m.sig), m.name)
                        for m in methods]
     end
-    # Each type is named once; two types with the same text are one signature.
-    signatures = RecordedSignature[]
-    id_of_text = Dict{String,Int}()
-    id_of_type = IdDict{Any,Int}()
-    recorded_signature_id(s::RecordedSignature) = get!(id_of_text, s.text) do
-        push!(signatures, s)
-        length(signatures)
-    end
-    signature_id(@nospecialize(sig)) = recorded_signature_id(RecordedSignature(names, sig))
-    signature_ids(sigs) = sort!(unique!(Int[memo!(signature_id, id_of_type, sig) for sig in sigs]))
-    sigs = timed!(() -> [signature_ids(u.signatures) for u in uses], timing, "naming the signatures")
+    table = SignatureTable(names)
+    sigs = timed!(() -> [type_ids!(table, u.signatures) for u in uses], timing, "naming the signatures")
     snippets, bodies = timed!(timing, "reading the code of the test items") do
         snippet_texts(items), [located_text(item.code) for item in items]
     end
@@ -208,9 +234,11 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     end
     id_of_key = Dict(m.key => i for (i, m) in enumerate(recorded))
     loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
-    loaded_calls = sort!(unique!(Int[recorded_signature_id(s) for s in loaded.signatures]))
-    run = RecordedRun(t, b.before, b.assume, b.definitions, b.bindings, methods, items, uses, loaded_methods, loaded_calls)
+    loaded_calls = sort!(unique!(Int[text_id!(table, s) for s in loaded.signatures]))
+    run = RecordedRun(t, b.before, b.assume, b.definitions, b.bindings, methods, items, uses, loaded_methods, loaded_calls,
+        loaded.lookups, names)
     records = timed!(() -> Any[record(h, run) for h in HANDLERS], timing, "keeping what the handlers need")
-    trace = Trace(b.assume, recorded, signatures, snippets, recorded_items, extension_digests(t), timing.phases, records)
+    trace = Trace(b.assume, recorded, table.signatures, snippets, recorded_items, extension_digests(t), timing.phases,
+        records)
     return trace, flows
 end

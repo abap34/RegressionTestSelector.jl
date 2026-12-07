@@ -1,6 +1,6 @@
 # The file of a recording (`TRACE_FILE`): its records, one per line, by tag.
 
-const TRACE_VERSION = "15"
+const TRACE_VERSION = "16"
 
 # How the records of the file of a recording begin; the records of a handler
 # begin with its own tag (`handler_tag`).
@@ -13,6 +13,9 @@ const SIGNATURE = "S"
 const SNIPPET = "N"
 const ITEM = "I"
 const TIMING = "T"
+# An abstract lookup, in the file of what ran when the package loaded
+# (`write_loaded`); the recording keeps them among the records of `Dispatch`.
+const LOOKUP = "K"
 end
 
 field(s::AbstractString) = replace(s, '\\' => "\\\\", '\t' => "\\t", '\n' => "\\n")

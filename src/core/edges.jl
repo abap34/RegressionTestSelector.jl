@@ -24,6 +24,7 @@ struct EdgeGraph
     nodes::Vector{Any}                   # Core.MethodInstance or Method
     out::Vector{Vector{Int}}
     signatures::Vector{Vector{Any}}      # involved signatures that the node's code resolved
+    lookups::Vector{Vector{Any}}         # abstract lookups that inference made for the node's code (`note_lookup!`)
     globals::Vector{Vector{GlobalRef}}   # the globals that the node's code reads or writes
     decoded::BitVector
     # Specializations of generated functions of the package whose
@@ -31,17 +32,22 @@ struct EdgeGraph
     pending::Vector{Int}
     # What each method that is not of the package asks of the method tables (`table_query`).
     table_queries::IdDict{Method,Union{Nothing,Query}}
+    # The callees that the package extends (`extended_callees`), and whether
+    # an abstract lookup of a callee is kept (`lookup_kept`).
+    extended::Vector{Any}
+    kept::IdDict{Any,Bool}
 end
 
 EdgeGraph(t::Target) =
-    EdgeGraph(t, IdDict{Any,Int}(), Any[], Vector{Int}[], Vector{Any}[], Vector{GlobalRef}[], BitVector(), Int[],
-        IdDict{Method,Union{Nothing,Query}}())
+    EdgeGraph(t, IdDict{Any,Int}(), Any[], Vector{Int}[], Vector{Any}[], Vector{Any}[], Vector{GlobalRef}[], BitVector(),
+        Int[], IdDict{Method,Union{Nothing,Query}}(), extended_callees(t, own_methods(t)), IdDict{Any,Bool}())
 
 function graph_node!(g::EdgeGraph, @nospecialize(x))
     get!(g.index, x) do
         push!(g.nodes, x)
         push!(g.out, Int[])
         push!(g.signatures, Any[])
+        push!(g.lookups, Any[])
         push!(g.globals, GlobalRef[])
         push!(g.decoded, false)
         length(g.nodes)
@@ -50,6 +56,43 @@ end
 
 function note_signature!(g::EdgeGraph, node::Int, @nospecialize(sig))
     sig isa Type && involved(g.target, sig) && push!(g.signatures[node], sig)
+    return
+end
+
+"""
+    note_lookup!(g, node, sig)
+
+Keep the signature `sig` of a lookup that inference made for the code of
+`node`: among its signatures when it involves the package (`involved`);
+among its lookups when it is abstract and its callee is one that the
+package may extend (`lookup_kept`).  A method added for a type of the
+package may match an abstract lookup that names no type of the package
+(`ndims(::AbstractVector{Int})` matches `ndims(::Box)` when
+`Box <: AbstractVector{Int}`) and change what inference found for it, which
+code may use (the element type of an empty `map`).  A concrete lookup that
+names no type of the package it matches only when it can be called without
+a type of the package (`Piracy`).  A lookup that matched too many methods
+left no edge: inference gave up on it, and a method added keeps it so.
+"""
+function note_lookup!(g::EdgeGraph, node::Int, @nospecialize(sig))
+    sig isa Type || return
+    if involved(g.target, sig)
+        push!(g.signatures[node], sig)
+    elseif !Base.isdispatchtuple(sig) && memo!(c -> lookup_kept(g.extended, c), g.kept, callee_type(sig))
+        push!(g.lookups[node], sig)
+    end
+    return
+end
+
+# The lookup that a callee alone stands for: one that matched one method and
+# covered its signature, which is the types of the callee.  An abstract one
+# is a lookup that inference made for an abstract call (`note_lookup!`); a
+# concrete one is among the signatures of the callee (`decode!`).  The types
+# of a specialization that is wider than the call (`@nospecialize`) are not
+# a lookup: they come with the n methods of one.
+function note_callee_lookup!(g::EdgeGraph, from::Int, @nospecialize(x))
+    mi = x isa Core.CodeInstance ? Base.get_ci_mi(x) : x isa Core.MethodInstance ? x : nothing
+    mi === nothing || Base.isdispatchtuple(mi.specTypes) || note_lookup!(g, from, mi.specTypes)
     return
 end
 
@@ -67,10 +110,12 @@ function edge_target!(g::EdgeGraph, from::Int, @nospecialize(x))
 end
 
 # The edges of one code instance, decoded as `Compiler.verify_method` decodes
-# them in this version of Julia: a callee; an integer n, a signature and n
-# methods that a lookup matched (n < 0: the lookup did not cover the
-# signature); a signature and the target of an `invoke` (the method table
-# instead of a target: a lookup that did not cover the signature).  A
+# them in this version of Julia: a callee, which is all that a lookup that
+# matched one method and covered its signature leaves (the signature is the
+# callee's: `decode!`); an integer n, a signature and n methods that a lookup
+# matched (n < 0: the lookup did not cover the signature); a signature and
+# the target of an `invoke` (the method table instead of a target: a lookup
+# that did not cover the signature, which a method added may cover).  A
 # `Core.PossiblyAmbiguous` marks the next item, and a `Core.Binding` is a
 # global binding, which the selection does not follow (`Crossing` keeps it).
 function decode_edges!(g::EdgeGraph, from::Int, edges::Core.SimpleVector)
@@ -83,19 +128,24 @@ function decode_edges!(g::EdgeGraph, from::Int, edges::Core.SimpleVector)
             push!(g.globals[from], e.globalref)
             j += 1
         elseif e isa Core.CodeInstance || e isa Core.MethodInstance || e isa Method
+            note_callee_lookup!(g, from, e)
             edge_target!(g, from, e)
             j += 1
         elseif e isa Int
             n = abs(e)
-            note_signature!(g, from, edges[j + 1])
+            note_lookup!(g, from, edges[j + 1])
             for k in 1:n
                 edge_target!(g, from, edges[j + 1 + k])
             end
             j += 2 + n
         elseif e isa Type
             target = edges[j + 1]
-            note_signature!(g, from, e)
-            target isa Core.MethodTable || edge_target!(g, from, target)
+            if target isa Core.MethodTable
+                note_lookup!(g, from, e)
+            else
+                note_signature!(g, from, e)
+                edge_target!(g, from, target)
+            end
             j += 2
         else
             # A kind of item that this reading does not know: not an edge.
@@ -202,14 +252,15 @@ end
     Uses
 
 What a test item uses: the methods of the package that its closure reaches,
-with how it reached each, and the involved signatures that its code
-resolved.
+with how it reached each, the involved signatures that its code resolved,
+and the abstract lookups that inference made for it (`note_lookup!`).
 """
 struct Uses
     methods::IdDict{Method,Reached}
     # By identity: comparing types for equality would ask the subtyping
     # algorithm, which is most of the time of a recording.
     signatures::Base.IdSet{Any}
+    lookups::Base.IdSet{Any}
     # What the code that it reaches asks of the method tables (`table_query`).
     queries::Vector{Query}
     # What it reaches besides the package (`Crossing`).
@@ -342,8 +393,10 @@ What the calls in `dispatched` lead to over the edges.
 function uses(g::EdgeGraph, d::Dispatched)
     order = closure(g, d.instances)
     signatures = Base.IdSet{Any}()
+    lookups = Base.IdSet{Any}()
     for (i, _) in order
         union!(signatures, g.signatures[i])
+        union!(lookups, g.lookups[i])
     end
     for sig in d.signatures
         involved(g.target, sig) && push!(signatures, sig)
@@ -379,7 +432,8 @@ function uses(g::EdgeGraph, d::Dispatched)
         end
         push!(queries, q)
     end
-    return Uses(reached_methods(g, order), signatures, sort!(collect(queries); by=query_order), crossing(g, d, order))
+    return Uses(reached_methods(g, order), signatures, lookups, sort!(collect(queries); by=query_order),
+        crossing(g, d, order))
 end
 
 # The modules that lower code.  When a generated function is first called

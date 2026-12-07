@@ -24,7 +24,7 @@
     # What `Dispatch` finds when the recorded methods `changed` changed; P is
     # not loaded here, so they are gone.
     dispatch(changed) = R.Dispatch() => R.DispatchChanges(R.MethodChanges(Set(changed), Pair{String,Method}[]),
-        Dict{String,Vector{Method}}(), Set{Int}(), Set{Int}(), R.TypeReader(NAMES), NAMES)
+        Dict{String,Vector{Method}}(), Set{Int}(), Set{Int}(), Set{Int}(), R.TypeReader(NAMES), NAMES)
     const CHANGED = R.Changes(dispatch([1]))
     lines_of(f, args...) = split(sprint(f, args...), '\n')
     # A test item "t" whose run reached f, whose code leads to g, and to h

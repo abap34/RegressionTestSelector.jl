@@ -121,6 +121,12 @@ function change(::LoadTime, ctx::Comparison)
         return RunAll("a method was added that may take a call made when the package loaded: " *
                       call_text(trace.signatures[id].text))
     end
+    lookups = recorded(trace, Dispatch())
+    for id in lookups.loaded
+        id in dispatch.matched || continue
+        return RunAll("a method was added that may match a lookup that inference made for code that ran when the " *
+                      "package loaded: " * call_text(lookups.lookups[id].text))
+    end
     package_changed || return nothing
     extensions = extensions_with_load_code(ctx.t, ctx.now)
     return isempty(extensions) ? nothing : LoadChanges(extensions)

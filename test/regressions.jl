@@ -393,3 +393,40 @@ end
         @test plan.scope == "all" && occursin("the code of ExtraPkg 0.1.0 changed", plan.reason)
     end
 end
+
+# Inference of an abstract call (`ndims(::AbstractVector{Int})`, which names
+# no type of the package) decides the element type of an empty `map`; a
+# method added for a type of the package changes what it finds.  The lookup
+# is kept when the package extends `ndims` (`lookup_kept`); else a method
+# added to `ndims` runs every test item.
+@testsnippet AbstractCalls begin
+    abstract_case(dir, extended) = case_package(dir, """
+        struct Box <: AbstractVector{Int}
+            x::Vector{Int}
+        end
+        Base.size(b::Box) = size(b.x)
+        Base.getindex(b::Box, i::Int) = b.x[i]
+        $(extended ? "struct Flat end\nBase.ndims(::Flat) = 0" : "")
+        dims_of(vs::Vector{AbstractVector{Int}}) = map(ndims, vs)
+        export dims_of
+        """, "@test eltype(dims_of(AbstractVector{Int}[])) == Int")
+
+    const ADD_NDIMS = "dims_of(vs" => "Base.ndims(::Box) = Int32(1)\ndims_of(vs"
+end
+
+@noskip @testitem "a method added to a function that the package extends changes an abstract call" setup=[Package, Processes, Regressions, AbstractCalls] begin
+    mktempdir() do dir
+        pkg = abstract_case(dir, true)
+        plan = check_regression(pkg, CASE_SOURCE, ADD_NDIMS, [("regression", 0, 1, 0)])
+        @test plan.scope == "some"
+        @test plan.items["regression"] == "inference of its code made a lookup that an added method may match"
+    end
+end
+
+@noskip @testitem "a method added to a function that the package did not extend runs every test item" setup=[Package, Processes, Regressions, AbstractCalls] begin
+    mktempdir() do dir
+        pkg = abstract_case(dir, false)
+        plan = check_regression(pkg, CASE_SOURCE, ADD_NDIMS, [("regression", 0, 1, 0)])
+        @test plan.scope == "all" && occursin("did not extend", plan.reason) && occursin("ndims", plan.reason)
+    end
+end

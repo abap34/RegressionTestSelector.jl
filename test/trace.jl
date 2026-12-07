@@ -54,7 +54,11 @@ end
             R.PublicName((:Pkg, :A), Symbol("a b"), false, R.UNDEFINED_BINDING), R.PublicName((:Pkg,), :g, true, R.AMBIGUOUS_BINDING)],
         R.Reflection() => [[R.Query(R.MODULE_NAMES, Q(:Base, :names)), R.Query(R.MODULE_NAMES, nothing),
                 R.Query(R.SOME_METHODS, Q(:Base, :which), :jl_gf_invoke_lookup)],
-            R.Query[]])
+            R.Query[]],
+        R.Dispatch() => R.DispatchRecord(
+            [R.RecordedSignature(R.FUNCTION, "typeof(Base.ndims)", "Tuple{typeof(Base.ndims), AbstractVector{Int64}}"),
+                R.RecordedSignature(R.OTHER_CALLEE, "F", "Tuple{F, Any} where F<:Function")],
+            [[1, 2], Int[]], [2], ["typeof(Base.ndims)", "Type{T} where T<:Number"]))
     t = R.Trace(; assume=(R.ASSUME_WORKLOADS,), methods, signatures, snippets=Dict(:Setup => "const X = 1", :More => "y = 2"),
         items, extensions=["PkgExt" => "abc", "Other Ext" => "def"], timing=["preparing" => 0.5, "finishing" => 0.125],
         records=kept)
@@ -89,8 +93,12 @@ end
         @test (l.methods, l.calls, l.dependents) == ([2], [1], ["Extra Pkg", "Other"])
         @test R.recorded(back, R.Exports()) == last(kept[5])
         @test R.recorded(back, R.Reflection()) == last(kept[6])
+        p, written = R.recorded(back, R.Dispatch()), last(kept[7])
+        @test [(s.kind, s.callee, s.text, s.names) for s in p.lookups] ==
+              [(s.kind, s.callee, s.text, s.names) for s in written.lookups]
+        @test (p.items, p.loaded, p.extended) == (written.items, written.loaded, written.extended)
         # The handlers that keep nothing.
-        @test all(h -> R.recorded(back, h) === nothing, (R.Dispatch(), R.ItemState(), R.Macros(), R.Piracy()))
+        @test all(h -> R.recorded(back, h) === nothing, (R.ItemState(), R.Macros(), R.Piracy()))
         @test R.trace_version(path) == R.TRACE_VERSION
         @test R.trace_assumptions(path) == (R.ASSUME_WORKLOADS,)
     end
@@ -120,6 +128,6 @@ end
     kept = filter(h -> R.record_type(h) !== Nothing, collect(R.HANDLERS))
     handler_tags = [R.handler_tag(h) for h in kept]
     trace_tags = [getglobal(R.Tag, n) for n in names(R.Tag; all=true) if getglobal(R.Tag, n) isa String]
-    @test length(trace_tags) == 8
+    @test length(trace_tags) == 9
     @test allunique([handler_tags; trace_tags])
 end

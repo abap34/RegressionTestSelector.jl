@@ -122,7 +122,8 @@ end
     environments = [Dict("A" => "1"), Dict("A" => "1"), Dict("A" => "2"), Dict("A" => "2"), Dict("A" => "2", "B" => "1")]
     watch = R.ProcessWatch(["/", "/", "/", "/tmp", "/tmp"], environments)
     reached(; methods=Method[], types=DataType[]) =
-        R.Uses(IdDict{Method,R.Reached}(), Base.IdSet{Any}(), String[], R.Crossing(methods, types, GlobalRef[]))
+        R.Uses(IdDict{Method,R.Reached}(), Base.IdSet{Any}(), Base.IdSet{Any}(), String[],
+            R.Crossing(methods, types, GlobalRef[]))
     uses = [reached(; methods=[method], types=[unit_type]),          # a: its own method and type
         reached(; methods=[method]),                                  # b: a's method
         reached(; types=[unit_type]),                                 # c: a's type
