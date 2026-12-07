@@ -76,6 +76,33 @@ end
     @test R.read_type(reader, "Base.Val{error(\"evaluated\")}") == (Val{T} where T)
 end
 
+@testitem "a type with a part that cannot be read reads back as a type above it" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    # `Memory` names its address space by a value that `show` writes.
+    @test occursin("AddrSpace", R.type_text(names, Memory{Int}))
+    for T in Any[Memory{Int}, Type{S} where S<:Memory, Tuple{Type{S} where S<:Memory, UndefInitializer, Int},
+                 Vector{Val{1//2}}, Array{T,1} where T>:Val{1//2}, Tuple{Vararg{Val{1//2}}}, Type{Val{1//2}},
+                 Union{Int, Val{1//2}}, Ref{<:Val{1//2}}]
+        read = R.read_type(reader, R.type_text(names, T))
+        @test read !== nothing && T <: read
+    end
+    # The parts that could be read still tell types apart: a constructor of
+    # `Memory` is not one of `Vector`.
+    memory = R.read_type(reader, R.type_text(names, Type{S} where S<:Memory))
+    @test typeintersect(memory, Type{Vector{Int}}) === Union{}
+    @test R.read_type(reader, R.type_text(names, Vector{Val{1//2}})) != (Vector{T} where T)
+    # A part that cannot be read is `Any` in a tuple.  `Core.TypeEgal{X}`,
+    # which takes no variable, is read as `Type{X}` above it when a part of
+    # `X` cannot be read.
+    @test R.read_type(reader, "Tuple{Base.Val{Main.NoSuchType}, Core.Int64}") == Tuple{Val, Int}
+    @test R.read_type(reader, "Tuple{Core.TypeEgal{Main.NoSuchType}, Core.Int64}") == Tuple{Type, Int}
+    egal = R.read_type(reader, "Core.TypeEgal{Core.Array{Main.NoSuchType, 1}}")
+    @test Core.TypeEgal{Vector{Int}} <: egal && Type{Vector{Int}} <: egal
+    @test typeintersect(egal, Type{Dict{Int,Int}}) === Union{}
+    @test R.read_type(reader, "Core.TypeEgal{Core.Int64}") === Core.TypeEgal{Int}
+end
+
 @testitem "a value of an immutable type that a macro left in code is in the digest by its fields" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
     m = Module(:Holder)

@@ -66,6 +66,8 @@ struct TypeReader
     generated::Dict{Symbol,Symbol}   # stable name of a generated function => its name here
     read::Dict{String,Any}
     callees::Dict{Tuple{String,String},Bool}
+    # How many parts the reader took to be any type (`NotBuilt`), so far.
+    widened::Base.RefValue{Int}
 end
 
 function TypeReader(names::Names)
@@ -75,13 +77,36 @@ function TypeReader(names::Names)
         isdefined(scope, name) || Core.eval(scope, Expr(:const, Expr(:(=), name, mod)))
     end
     generated = Dict{Symbol,Symbol}(Symbol(stable) => name for (name, stable) in names.stable)
-    return TypeReader(scope, generated, Dict{String,Any}(), Dict{Tuple{String,String},Bool}())
+    return TypeReader(scope, generated, Dict{String,Any}(), Dict{Tuple{String,String},Bool}(), Ref(0))
 end
 
 # The text of a type is made of the expressions that `type_expr` writes; the
 # type is built from them directly, never evaluated.  `NotBuilt()` when the
-# expression has another form or names something that does not exist here.
+# expression has another form or names something that does not exist here
+# (a type of the test code, a value that `type_expr` wrote by its `show`).
+# A part of a type that cannot be built is any type (`built_curly`,
+# `built_variable`): what is built is then a supertype of the type that the
+# text names.  A widened part stays a supertype only where a supertype of
+# the part makes a supertype of the whole: a parameter of `Tuple`, `Union`
+# and `Vararg`, an upper bound.  Elsewhere a parameter becomes a variable
+# bounded above by it, and a lower bound is left out.
 struct NotBuilt end
+
+# The parameters of these types are covariant.
+const COVARIANT_HEADS = (Tuple, Union, Vararg)
+
+# `built`, and whether it took a part to be any type.
+function built_widened(reader::TypeReader, @nospecialize(ex), variables::Vector{Pair{Symbol,TypeVar}})
+    before = reader.widened[]
+    value = built(reader, ex, variables)
+    return value, reader.widened[] > before
+end
+
+# A part that is taken to be any type.
+function any_part(reader::TypeReader, lower=Union{}, upper=Any)
+    reader.widened[] += 1
+    return TypeVar(:_, lower, upper)
+end
 
 function built(reader::TypeReader, @nospecialize(ex), variables::Vector{Pair{Symbol,TypeVar}})
     if ex isa Symbol
@@ -119,28 +144,65 @@ function built(reader::TypeReader, @nospecialize(ex), variables::Vector{Pair{Sym
 end
 
 # `T{A, B}`, where a parameter may be `<:U` or `>:L`: a variable of its own,
-# bound around the type (what `readable` writes for a part that it cannot read).
+# bound around the type.  A parameter that cannot be built is any type: `Any`
+# in a type that is covariant in it, else a variable of its own without
+# bounds; but the number of a `Vararg` is left out.  A widened parameter of a
+# type that is not covariant in it is a variable bounded above by it
+# (`G{Val{_} where _}` would not be above `G{Val{1//2}}`).  `Core.TypeEgal{X}`
+# takes no variable: `Type{X}`, which is above it, takes its place.
 function built_curly(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol,TypeVar}})
-    parts = Any[]
+    head = built(reader, first(ex.args), variables)
+    head isa NotBuilt && return head
+    covariant = any(h -> head === h, COVARIANT_HEADS)
+    parts = Any[head]
     around = TypeVar[]
-    for a in ex.args
-        if (Meta.isexpr(a, :<:, 1) || Meta.isexpr(a, :>:, 1)) && a !== first(ex.args)
-            bound = built(reader, a.args[1], variables)
-            (bound isa Type || bound isa TypeVar) || return NotBuilt()
-            v = a.head === :<: ? TypeVar(:_, bound) : TypeVar(:_, bound, Any)
+    usable(x) = x isa Type || x isa TypeVar
+    for a in ex.args[2:end]
+        if Meta.isexpr(a, :<:, 1) || Meta.isexpr(a, :>:, 1)
+            bound, widened = built_widened(reader, a.args[1], variables)
+            v = !usable(bound) || (widened && a.head === :>:) ? any_part(reader) :
+                a.head === :<: ? TypeVar(:_, bound) : TypeVar(:_, bound, Any)
+            push!(around, v)
+            push!(parts, v)
+            continue
+        end
+        part, widened = built_widened(reader, a, variables)
+        if part isa NotBuilt
+            reader.widened[] += 1
+            head === Vararg && length(parts) == 2 && continue
+            if covariant
+                push!(parts, Any)
+            else
+                v = TypeVar(:_)
+                push!(around, v)
+                push!(parts, v)
+            end
+        elseif widened && !covariant && usable(part)
+            v = TypeVar(:_, part)
             push!(around, v)
             push!(parts, v)
         else
-            part = built(reader, a, variables)
-            part isa NotBuilt && return part
             push!(parts, part)
         end
     end
-    T = Core.apply_type(parts...)
-    for v in Iterators.reverse(around)
-        T = UnionAll(v, T)
+    isempty(around) || head !== Core.TypeEgal || (parts[1] = Type)
+    return wrapped(() -> Core.apply_type(parts...), around)
+end
+
+# The type that `make` builds, with the variables `around` bound around it
+# (the innermost last); `NotBuilt()` when Julia refuses to build it (a
+# part that Julia checks, `Core.Intersect`): the part is then any type.
+function wrapped(make, around::Vector{TypeVar})
+    try
+        T = make()
+        for v in Iterators.reverse(around)
+            T = UnionAll(v, T)
+        end
+        return T
+    catch err
+        rethrow_interrupt(err)
+        return NotBuilt()
     end
-    return T
 end
 
 function built_where(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol,TypeVar}})
@@ -157,28 +219,28 @@ function built_where(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol
     body = built(reader, ex.args[1], variables)
     mine = [pop!(variables).second for _ in 1:added]       # the innermost first
     body isa NotBuilt && return body
-    for variable in mine
-        body = UnionAll(variable, body)
-    end
-    return body
+    return wrapped(() -> body, reverse!(mine))
 end
 
-# `T`, `T<:U`, `T>:L` or `L<:T<:U` after `where`.
+# `T`, `T<:U`, `T>:L` or `L<:T<:U` after `where`.  A bound that cannot be
+# built is left out, and so is a lower bound that is widened: the variable
+# ranges over more types.
 function built_variable(reader::TypeReader, @nospecialize(d), variables::Vector{Pair{Symbol,TypeVar}})
-    bound(x) = built(reader, x, variables)
-    usable(x) = !(x isa NotBuilt) && (x isa Type || x isa TypeVar)
+    function bound(x, none)
+        b, widened = built_widened(reader, x, variables)
+        usable = (b isa Type || b isa TypeVar) && !(widened && none === Union{})
+        usable || (reader.widened[] += 1)
+        return usable ? b : none
+    end
     if d isa Symbol
         return TypeVar(d)
     elseif d isa Expr && d.head === :<: && length(d.args) == 2 && d.args[1] isa Symbol
-        upper = bound(d.args[2])
-        return usable(upper) ? TypeVar(d.args[1], upper) : nothing
+        return TypeVar(d.args[1], bound(d.args[2], Any))
     elseif d isa Expr && d.head === :>: && length(d.args) == 2 && d.args[1] isa Symbol
-        lower = bound(d.args[2])
-        return usable(lower) ? TypeVar(d.args[1], lower, Any) : nothing
+        return TypeVar(d.args[1], bound(d.args[2], Union{}), Any)
     elseif d isa Expr && d.head === :comparison && length(d.args) == 5 && d.args[2] === :<: && d.args[4] === :<: &&
             d.args[3] isa Symbol
-        lower, upper = bound(d.args[1]), bound(d.args[5])
-        return usable(lower) && usable(upper) ? TypeVar(d.args[3], lower, upper) : nothing
+        return TypeVar(d.args[3], bound(d.args[1], Union{}), bound(d.args[5], Any))
     end
     return nothing
 end
@@ -196,22 +258,9 @@ function evaluated(reader::TypeReader, @nospecialize(ex))
     return value isa NotBuilt ? nothing : Some{Any}(value)
 end
 
-const ANY_PARAMETER = Expr(:<:, :Any)
-
-# An expression for a supertype of the type that `ex` names, in which every
-# part that cannot be built here is replaced by "any parameter", or nothing
-# when `ex` as a whole cannot be built.
-function readable(reader::TypeReader, @nospecialize(ex))
-    evaluated(reader, ex) === nothing || return ex
-    (ex isa Expr && ex.head === :curly && evaluated(reader, ex.args[1]) !== nothing) || return nothing
-    parameters = Any[something(readable(reader, p), ANY_PARAMETER) for p in ex.args[2:end]]
-    widened = Expr(:curly, ex.args[1], parameters...)
-    return evaluated(reader, widened) === nothing ? nothing : widened
-end
-
 # The type that `text` names in this process.  A part that cannot be read (a
 # type of the test code, or one that no longer exists) is taken to be any
-# type; nothing when no type is left.
+# type (`NotBuilt`); nothing when no type is left.
 function read_type(reader::TypeReader, text::String)
     get!(reader.read, text) do
         ex = try
@@ -220,10 +269,8 @@ function read_type(reader::TypeReader, text::String)
             rethrow_interrupt(err)
             return nothing
         end
-        ex = readable(reader, ex)
-        ex === nothing && return nothing
-        value = something(evaluated(reader, ex))
-        value isa Type ? value : nothing
+        value = evaluated(reader, ex)
+        value !== nothing && something(value) isa Type ? something(value) : nothing
     end
 end
 
