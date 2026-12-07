@@ -13,8 +13,7 @@ RegressionTestSelector.jl is a Julia package that skips the tests which a change
 
 ### Requirements
 
-- Julia 1.15 (for now, the nightly build).
-  - This is just for my own fun. I think supporting 1.14 should not be difficult, and PRs for it are welcome.
+- Julia 1.14 or 1.15 (for now, 1.15 is the nightly build, and 1.14 is a beta).
 
 ### CI
 

@@ -3,8 +3,8 @@ description: >
   Run the test items of a Julia package that a change can affect, against the
   recording that an earlier job made.  The tests are written as test items of
   RegressionTestSelector, with the version of it that this action runs.
-  Julia 1.15 must be set up before (julia-actions/setup-julia, version
-  nightly).
+  Julia 1.14 or 1.15 must be set up before (julia-actions/setup-julia, version
+  nightly for 1.15).
 inputs:
   project:
     description: Directory of the package under test.
