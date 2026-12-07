@@ -18,24 +18,67 @@ recording_file(pkgdir::AbstractString, name::AbstractString) = joinpath(pkgdir, 
 # ---------------------------------------------------------------------- report
 
 # The report of a selection (`REPORT_FILE`): a line of its scope, then a line
-# for each test item, separated by tabs:
+# for each test item, separated by tabs; a handler is named by its type, and
+# is empty when no handler gave the reason:
 #
-#   scope  <scope> <reason> <seconds>
-#   item   <name> run|skip <why>
+#   scope  <scope> <reason> <seconds> <handler>
+#   item   <name> run|skip <why> <handler>
 const REPORT_SCOPE = "scope"
 const REPORT_ITEM = "item"
 const REPORT_RUN = "run"
 const REPORT_SKIP = "skip"
 
+# The name of a handler in a report, and the handler of a name.
+handler_text(::Nothing) = ""
+handler_text(h::Handler) = String(nameof(typeof(h)))
+handler_named(name::AbstractString) = isempty(name) ? nothing : HANDLERS[findfirst(h -> handler_text(h) == name, HANDLERS)]
+
 function write_report(path::AbstractString, s::Selection, items::Vector{Item}, seconds::Float64)
     open(path, "w") do io
-        println(io, REPORT_SCOPE, '\t', SCOPE_VALUES[s.scope], '\t', field(s.reason), '\t', seconds)
+        println(io, REPORT_SCOPE, '\t', SCOPE_VALUES[s.scope], '\t', field(s.reason), '\t', seconds, '\t', handler_text(s.by))
         for item in items
             d = s.decisions[item.name]
-            println(io, REPORT_ITEM, '\t', field(item.name), '\t', d.run ? REPORT_RUN : REPORT_SKIP, '\t', field(d.why))
+            println(io, REPORT_ITEM, '\t', field(item.name), '\t', d.run ? REPORT_RUN : REPORT_SKIP, '\t', field(d.why), '\t',
+                handler_text(d.by))
         end
     end
     return path
+end
+
+"""
+    Report
+
+The report of a selection as `read_report` reads it: how many test items
+ran (`scope`), why every one or none did (`reason`), how many seconds the
+selection took, and its decision for each test item, by name, in the order
+of the test items.
+"""
+struct Report
+    scope::SelectionScope
+    reason::String
+    seconds::Float64
+    by::Union{Nothing,Handler}
+    decisions::Vector{Pair{String,Decision}}
+end
+
+"""
+    read_report(path) -> Union{Nothing,Report}
+
+The report that `write_report` wrote at `path`, or nothing when there is none.
+"""
+function read_report(path::AbstractString)
+    isfile(path) || return nothing
+    scope, reason, seconds, by = SCOPE_NONE, "", NaN, nothing
+    decisions = Pair{String,Decision}[]
+    for line in eachline(path)
+        f = split(line, '\t')
+        if f[1] == REPORT_SCOPE
+            scope, reason, seconds, by = enum_of(SCOPE_VALUES, f[2]), unfield(f[3]), parse(Float64, f[4]), handler_named(f[5])
+        elseif f[1] == REPORT_ITEM
+            push!(decisions, unfield(f[2]) => Decision(f[3] == REPORT_RUN, unfield(f[4]), handler_named(f[5])))
+        end
+    end
+    return Report(scope, reason, seconds, by, decisions)
 end
 
 # ----------------------------------------------------------------------- flows

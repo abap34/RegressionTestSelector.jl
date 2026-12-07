@@ -102,17 +102,8 @@ end
     name with why, from its report.
     """
     function read_plan(report)
-        scope, reason = "", ""
-        items = Dict{String,String}()
-        for line in eachline(report)
-            f = split(line, '\t')
-            if f[1] == R.REPORT_SCOPE
-                scope, reason = String(f[2]), R.unfield(f[3])
-            elseif f[1] == R.REPORT_ITEM && f[3] == R.REPORT_RUN
-                items[R.unfield(f[2])] = R.unfield(f[4])
-            end
-        end
-        return (; scope, reason, items)
+        r = R.read_report(report)
+        return (; scope=R.SCOPE_VALUES[r.scope], r.reason, items=Dict(name => d.why for (name, d) in r.decisions if d.run))
     end
 
     # Applies `edit` (`old => new`, once) to the file `file` of `pkg`.

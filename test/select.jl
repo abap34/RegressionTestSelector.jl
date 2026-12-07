@@ -32,6 +32,12 @@
         c = R.Changes(R.ItemState() => R.change(R.ItemState(), ctx), found...)
         return R.select(trace, c, [item]).decisions[item.name].why
     end
+    # The handler that gave the reason of the test item, as `why`.
+    function by(found...; r=recorded(), item=test_item(), snippets=Dict(:S => "x = 1"), trace=trace_with(r))
+        ctx = R.Comparison(trace, T, [item], snippets, R.Definition[], NAMES, Any[])
+        c = R.Changes(R.ItemState() => R.change(R.ItemState(), ctx), found...)
+        return R.select(trace, c, [item]).decisions[item.name].by
+    end
 end
 
 @testitem "the definitions that every test item depends on" setup=[Package] begin
@@ -72,15 +78,23 @@ end
     # The first reason is given, in the order of the handlers.
     @test why(dispatch(changed=[1], reached=[1]); r=recorded(passed=false)) == "failed in the recorded run"
     @test startswith(why(dispatch(changed=[1]), definitions(touched_methods=[1])), "uses a changed method")
+    # The handler that gave the reason comes with it; a new test item has none.
+    @test by() === nothing
+    @test by(; r=nothing) === nothing
+    @test by(; item=test_item(noskip=true)) == R.ItemState()
+    @test by(dispatch(changed=[1])) == R.Dispatch()
+    @test by(definitions(touched_signatures=[1])) == R.Definitions()
+    @test by(exports([:f])) == R.Exports()
+    @test by(dispatch(changed=[1]), definitions(touched_methods=[1])) == R.Dispatch()
 end
 
 @testitem "a selection that runs everything says why for every test item" setup=[Package, Decisions] begin
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a", "b")]
     # Directly, and for a change that the selection does not follow, also
     # where nothing else changed.
-    for s in (R.select_all(items, "because"), R.select(trace_with(recorded()), R.RunAll("because"), items))
-        @test s.scope === R.SCOPE_ALL && s.reason == "because"
-        @test all(d -> d.run && d.why == "because", values(s.decisions))
+    for s in (R.select_all(items, "because", R.Piracy()), R.select(trace_with(recorded()), R.RunAll("because", R.Piracy()), items))
+        @test s.scope === R.SCOPE_ALL && s.reason == "because" && s.by == R.Piracy()
+        @test all(d -> d.run && d.why == "because" && d.by == R.Piracy(), values(s.decisions))
         @test sort!(collect(keys(s.decisions))) == ["a", "b"]
     end
     # Without a reason, the same test items are decided one by one: new ones.
@@ -89,13 +103,23 @@ end
 
 @testitem "the report of a selection" setup=[Package] begin
     items = [R.Item(n, "t.jl", 1, Symbol[], false, Expr(:block)) for n in ("a\tb", "c")]
-    s = R.Selection(R.SCOPE_SOME, "", Dict("a\tb" => R.Decision(true, "its code changed"), "c" => R.Decision(false, "")))
+    s = R.Selection(R.SCOPE_SOME, "", Dict("a\tb" => R.Decision(true, "its code changed", R.ItemState()),
+        "c" => R.Decision(false, "")))
     mktempdir() do dir
         path = R.write_report(joinpath(dir, "report.tsv"), s, items, 0.5)
         lines = [split(l, '\t') for l in eachline(path)]
         @test lines[1][1:3] == [R.REPORT_SCOPE, "some", ""]
-        @test [(R.unfield(l[2]), l[3], R.unfield(l[4])) for l in lines[2:end]] ==
-              [("a\tb", R.REPORT_RUN, "its code changed"), ("c", R.REPORT_SKIP, "")]
+        @test [(R.unfield(l[2]), l[3], R.unfield(l[4]), l[5]) for l in lines[2:end]] ==
+              [("a\tb", R.REPORT_RUN, "its code changed", "ItemState"), ("c", R.REPORT_SKIP, "", "")]
+        r = R.read_report(path)
+        @test (r.scope, r.reason, r.seconds, r.by) == (R.SCOPE_SOME, "", 0.5, nothing)
+        @test [(name, d.run, d.why, d.by) for (name, d) in r.decisions] ==
+              [("a\tb", true, "its code changed", R.ItemState()), ("c", false, "", nothing)]
+        every = R.select_all(items, "another Julia", R.Environment())
+        r = R.read_report(R.write_report(joinpath(dir, "all.tsv"), every, items, 0.5))
+        @test (r.scope, r.reason, r.by) == (R.SCOPE_ALL, "another Julia", R.Environment())
+        @test all(((_, d),) -> d.run && d.by == R.Environment(), r.decisions)
+        @test R.read_report(joinpath(dir, "none.tsv")) === nothing
     end
 end
 

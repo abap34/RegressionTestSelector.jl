@@ -13,11 +13,10 @@ without installing the app.  The GitHub Action of the repository
 module RegressionTestSelectorCLI
 
 using ArgParse: ArgParse, ArgParseError, ArgParseSettings, add_arg_table!, parse_args
-using RegressionTestSelector: ASSUME_VALUES, Assumption, EnvVars, FILES_FILE, FLOWS_FILE, IgnoredPaths,
-    MODE_RECORD, MODE_SELECT, RECORDING_DIR, REPORT_FILE, REPORT_ITEM, REPORT_RUN, REPORT_SCOPE, SCOPE_VALUES, TRACE_FILE,
-    TRACE_VERSION, assumptions_text, changed_file, enum_of, env_pairs, flow_text, ignored, parse_assumptions,
-    read_digests, read_flows, recording_file, sha256, trace_assumptions, trace_item_count, trace_version, unfield,
-    unfollowed_files, write_digests
+using RegressionTestSelector: RegressionTestSelector, ASSUME_VALUES, Assumption, EnvVars, FILES_FILE, FLOWS_FILE,
+    IgnoredPaths, MODE_RECORD, MODE_SELECT, RECORDING_DIR, REPORT_FILE, TRACE_FILE, TRACE_VERSION, assumptions_text,
+    changed_file, enum_of, env_pairs, flow_text, ignored, parse_assumptions, read_digests, read_flows, recording_file,
+    sha256, trace_assumptions, trace_item_count, trace_version, unfollowed_files, write_digests
 
 # The name of the app, and its commands, arguments and options as they are
 # written on the command line.
@@ -294,18 +293,9 @@ test items that ran and of all of them, from the report of a selection; or
 nothing when the test process wrote none.
 """
 function read_report(path::AbstractString)
-    isfile(path) || return nothing
-    scope, reason, ran, items = nothing, "", 0, 0
-    for line in eachline(path)
-        f = split(line, '\t')
-        if f[1] == REPORT_SCOPE
-            scope, reason = enum_of(SCOPE_VALUES, f[2]), unfield(f[3])
-        elseif f[1] == REPORT_ITEM
-            items += 1
-            f[3] == REPORT_RUN && (ran += 1)
-        end
-    end
-    return (; scope, reason, ran, items)
+    r = RegressionTestSelector.read_report(path)
+    r === nothing && return nothing
+    return (; r.scope, r.reason, ran=count(((_, d),) -> d.run, r.decisions), items=length(r.decisions))
 end
 
 """

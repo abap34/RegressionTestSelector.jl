@@ -20,13 +20,18 @@ signature is by its index in the recording (`Trace`).
 abstract type Handler end
 
 """
-    RunAll(reason)
+    RunAll(reason, by)
 
-A change that the selection does not follow: every test item runs, for `reason`.
+A change that the selection does not follow: every test item runs, for
+`reason`, which the handler `by` gave (nothing until `changes_since` says
+which one did).
 """
 struct RunAll
     reason::String
+    by::Union{Nothing,Handler}
 end
+
+RunAll(reason::String) = RunAll(reason, nothing)
 
 # ------------------------------------------------------------------ recording
 

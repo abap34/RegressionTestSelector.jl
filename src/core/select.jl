@@ -1,12 +1,16 @@
 """
     Decision
 
-Whether a test item runs, and why.
+Whether a test item runs, and why: for the reason `why`, which the handler
+`by` gave, or nothing (a new test item, or one that does not run).
 """
 struct Decision
     run::Bool
     why::String
+    by::Union{Nothing,Handler}
 end
+
+Decision(run::Bool, why::String) = Decision(run, why, nothing)
 
 """
     SelectionScope
@@ -24,17 +28,21 @@ const SCOPE_VALUES = Dict(SCOPE_NONE => "none", SCOPE_SOME => "some", SCOPE_ALL 
     Selection
 
 How many test items run (`scope`), why every one does (`reason`, with
-`SCOPE_ALL`) or why none does (with `SCOPE_NONE`), and one decision for
-every test item, by name (`decisions`).
+`SCOPE_ALL`, which the handler `by` gave) or why none does (with
+`SCOPE_NONE`), and one decision for every test item, by name (`decisions`).
 """
 struct Selection
     scope::SelectionScope
     reason::String
     decisions::Dict{String,Decision}
+    by::Union{Nothing,Handler}
 end
 
-select_all(items::Vector{Item}, reason::String) =
-    Selection(SCOPE_ALL, reason, Dict(i.name => Decision(true, reason) for i in items))
+Selection(scope::SelectionScope, reason::String, decisions::Dict{String,Decision}) =
+    Selection(scope, reason, decisions, nothing)
+
+select_all(items::Vector{Item}, reason::String, by::Union{Nothing,Handler}=nothing) =
+    Selection(SCOPE_ALL, reason, Dict(i.name => Decision(true, reason, by) for i in items), by)
 
 """
     Changes
@@ -65,14 +73,15 @@ What the handler `h` found changed (`change`), or nothing.
 """
 changed(c::Changes, h::Handler) = c.found[handler_index(h)]::Union{Nothing,change_type(h)}
 
-# Why the `k`th recorded test item runs, or "": the first reason that a handler gives.
-function why_runs(trace::Trace, c::Changes, k::Int)
+# Whether the `k`th recorded test item runs: the first reason that a handler
+# gives, with the handler; or no decision to run it.
+function decide(trace::Trace, c::Changes, k::Int)
     for (h, change) in zip(HANDLERS, c.found)
         change === nothing && continue
         why = reason(h, change, trace, k)
-        why === nothing || return why
+        why === nothing || return Decision(true, why, h)
     end
-    return ""
+    return Decision(false, "")
 end
 
 """
@@ -87,11 +96,14 @@ function changes_since(trace::Trace, t::Target, items::Vector{Item})
     ctx = Comparison(trace, t, items)
     for h in HANDLERS
         found = change(h, ctx)
-        found isa RunAll && return found
+        found isa RunAll && return RunAll(found.reason, h)
         push!(ctx.found, found)
     end
     return Changes(ctx.found)
 end
+
+# Why a test item that the recording does not have runs.
+const NEW_ITEM_REASON = "new test item"
 
 """
     select(trace, changes, items) -> Selection
@@ -100,15 +112,14 @@ Which of `items` a run of the package as it is loaded now has to run, given
 the recording `trace` and what changed since it (`changes_since`): every
 one, when a change is one that the selection does not follow (`RunAll`).
 """
-select(::Trace, changes::RunAll, items::Vector{Item}) = select_all(items, changes.reason)
+select(::Trace, changes::RunAll, items::Vector{Item}) = select_all(items, changes.reason, changes.by)
 
 function select(trace::Trace, changes::Changes, items::Vector{Item})
     recorded = Dict(r.name => k for (k, r) in enumerate(trace.items))
     decisions = Dict{String,Decision}()
     for item in items
         k = get(recorded, item.name, nothing)
-        why = k === nothing ? "new test item" : why_runs(trace, changes, k)
-        decisions[item.name] = Decision(!isempty(why), why)
+        decisions[item.name] = k === nothing ? Decision(true, NEW_ITEM_REASON) : decide(trace, changes, k)
     end
     scope = any(d -> d.run, values(decisions)) ? SCOPE_SOME : SCOPE_NONE
     return Selection(scope, scope == SCOPE_NONE ? "nothing that the test items used changed" : "", decisions)
