@@ -1,7 +1,8 @@
-# The tests of the selector itself, on the Julia that it supports (1.15, a
-# nightly build pinned by .github/actions/julia), on Linux and macOS, run by
-# the action of this repository: a push to main and the weekly run record
-# every test item, and a pull request runs the ones that its change can affect.
+# The tests of the selector itself, on the versions of Julia that it supports
+# (1.14 and 1.15, builds pinned by .github/actions/julia), on Linux and macOS,
+# run by the action of this repository: a push to main and the weekly run
+# record every test item, and a pull request runs the ones that its change can
+# affect.
 name: CI
 on:
   push:
@@ -17,9 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        julia: ["1.14", "1.15"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/julia
+        with:
+          version: ${{ matrix.julia }}
       - uses: julia-actions/cache@v2
       - uses: ./
         with:
