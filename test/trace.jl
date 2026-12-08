@@ -124,6 +124,93 @@ end
     end
 end
 
+@testitem "a file that does not begin as a stream of this serializer is no recording" setup=[Package, Recordings] begin
+    mktempdir() do dir
+        written = read(serialized_file(joinpath(dir, "written.jls"), R.TRACE_VERSION, (), 0))
+        header = length(R.STREAM_HEADER)
+        # Its tag, its format (the 4th byte) or the order of its bytes (the 5th) is another.
+        others = Vector{UInt8}[UInt8[], written[1:(header - 1)]]
+        for k in (1, 4, 5)
+            bytes = copy(written)
+            bytes[k] += 0x01
+            push!(others, bytes)
+        end
+        for (k, bytes) in enumerate(others)
+            path = joinpath(dir, "other-$k.jls")
+            write(path, bytes)
+            @test R.trace_version(path) === nothing
+            @test R.trace_assumptions(path) == () && R.trace_item_count(path) === nothing
+            @test_throws "not a recording" R.read_trace(path)
+        end
+        # As written, it is one.
+        path = joinpath(dir, "same.jls")
+        write(path, written)
+        @test R.trace_version(path) == R.TRACE_VERSION && R.trace_item_count(path) == 0
+    end
+end
+
+@testitem "a recording that was cut short is not read as a smaller one" setup=[Package] begin
+    t = R.Trace(; signatures=[R.RecordedSignature(R.FUNCTION, :(Base.var"#sin"), :(Tuple{Base.var"#sin", Core.Int64}))])
+    mktempdir() do dir
+        path = R.write_trace(joinpath(dir, "trace.jls"), t)
+        bytes = read(path)
+        write(path, bytes[1:(end - 8)])
+        # What comes before the recording is still there.
+        @test R.trace_version(path) == R.TRACE_VERSION && R.trace_item_count(path) == 0
+        @test_throws Exception R.read_trace(path)
+    end
+end
+
+@testitem "a recording keeps one expression for a part that its methods and signatures share" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    # Two signatures of one function, and its method: each part is written once (`part_expr`).
+    m = only(methods(R.read_trace))
+    signatures = [R.RecordedSignature(names, Tuple{typeof(R.read_trace), String}),
+        R.RecordedSignature(names, Tuple{typeof(R.read_trace), SubString{String}})]
+    key = R.method_key(names, m)
+    @test signatures[1].callee === signatures[2].callee === key.args[2] === signatures[1].signature.args[2]
+    method = R.RecordedMethod(key, "d", "src/io/trace.jl", 1)
+    mktempdir() do dir
+        back = R.read_trace(R.write_trace(joinpath(dir, "trace.jls"), R.Trace(; methods=[method], signatures)))
+        a, b = back.signatures
+        @test a.callee === b.callee === a.signature.args[2] === back.methods[1].key.args[2]
+        @test a.signature == signatures[1].signature && b.signature == signatures[2].signature
+        @test back.methods[1].key == key
+    end
+end
+
+@testitem "a recording of no run keeps of each handler what it keeps of no run" setup=[Package] begin
+    t = R.Trace()
+    mktempdir() do dir
+        back = R.read_trace(R.write_trace(joinpath(dir, "trace.jls"), t))
+        fields(x) = x isa Union{Nothing,AbstractVector} ? x : [getfield(x, f) for f in fieldnames(typeof(x))]
+        for h in R.HANDLERS
+            kept = R.recorded(back, h)
+            @test kept isa R.record_type(h)
+            @test fields(kept) == fields(R.unrecorded(h, back))
+        end
+        @test R.trace_item_count(joinpath(dir, "trace.jls")) == 0
+    end
+end
+
+@testitem "what ran when the package loaded reads back as it was written" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    signatures = [R.RecordedSignature(names, Tuple{typeof(R.read_trace), String})]
+    lookups = [R.RecordedSignature(names, Tuple{typeof(R.read_trace), AbstractString})]
+    code = R.LoadedCode([R.method_key(names, only(methods(R.read_trace)))], signatures, lookups)
+    mktempdir() do dir
+        path = R.write_loaded(joinpath(dir, R.LOADED_FILE), code)
+        back = R.read_loaded(path)
+        fields(x) = [getfield(x, f) for f in fieldnames(typeof(x))]
+        @test back.methods == code.methods
+        @test fields.(back.signatures) == fields.(signatures) && fields.(back.lookups) == fields.(lookups)
+        @test back.signatures[1].callee === back.lookups[1].callee
+        # A file that holds something else is not what ran.
+        other = joinpath(dir, "other.jls")
+        R.serialize(other, R.TRACE_VERSION)
+        @test_throws TypeError R.read_loaded(other)
+    end
+end
 
 @testitem "the code of a test item is its snippets, then its body" setup=[Package] begin
     @test R.item_code(Dict(:A => "a = 1", :B => "b = 2"), [:B, :A], "body") == "b = 2\na = 1\nbody"

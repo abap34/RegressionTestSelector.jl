@@ -192,6 +192,149 @@ end
     end
 end
 
+@testitem "a type that its name no longer holds is unwritten" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    m = Module(:Redefined)
+    Core.eval(m, :(struct S
+        x::Int
+    end))
+    old = Base.invokelatest(getglobal, m, :S)
+    Core.eval(m, :(struct S
+        x::Float64
+    end))
+    new = Base.invokelatest(getglobal, m, :S)
+    @test old !== new
+    # A recording writes types in the latest world, where `S` holds the new one.
+    expr(T) = Base.invokelatest(R.type_expr, names, T)
+    @test expr(old).head === R.UNWRITTEN
+    @test expr(new) == :(Main.Redefined.S)
+    @test string(expr(old)) != string(expr(new))
+    # It is read as any type: as a part, the type above; alone, no type.
+    @test R.read_type(reader, expr(old)) === nothing
+    @test R.read_type(reader, expr(Tuple{old, Int})) == Tuple{Any, Int}
+end
+
+@testitem "a value that no name holds is unwritten by its text, and read back as any value" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    closure = x -> x + 1
+    for v in Any[closure, 1//2, Some(1), Val(2), (1, 1//2)]
+        ex = R.type_expr(names, Val{v})
+        @test occursin(string(R.UNWRITTEN), string(ex))
+        read = R.read_type(reader, ex)
+        @test Val{v} <: read && read != Val{v}
+    end
+    # Its text tells it from another.
+    @test R.type_expr(names, Val{1//2}) != R.type_expr(names, Val{1//3})
+    @test R.type_text(names, Val{1//2}) != R.type_text(names, Val{1//3})
+    # A function, a module and an instance of an enumeration are written by the names that hold them.
+    @test R.type_expr(names, Val{sin}).args[2] == :(Base.sin)
+    @test R.type_expr(names, Val{Base.Iterators}).args[2] == :(Base.Iterators)
+    @test R.type_expr(names, Val{R.SCOPE_SOME}).args[2] == :(RegressionTestSelector.SCOPE_SOME)
+end
+
+@testitem "a function that lowering generated is written by its stable name" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    generated = [getglobal(R, n) for n in keys(names.stable) if isdefinedglobal(R, n)]
+    functions = [f for f in generated if f isa Function && !(f isa Type)]
+    @test !isempty(functions)
+    for f in first(functions, 20)
+        ex = R.type_expr(names, typeof(f))
+        # `RegressionTestSelector.var"##f#kw_body#N~1"`
+        @test occursin(R.STABLE_MARK, String(ex.args[2].value))
+        @test R.read_type(reader, ex) === typeof(f)
+    end
+end
+
+@testitem "a type variable is written with its bounds, as after where" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    cases = Pair{Any,Expr}[
+        (Vector{T} where T) => :(Core.Array{var"#v1", 1} where var"#v1"),
+        Vector{<:Real} => :(Core.Array{var"#v1", 1} where var"#v1" <: Core.Real),
+        Vector{>:Int} => :(Core.Array{var"#v1", 1} where var"#v1" >: Core.Int64),
+        (Vector{T} where Int<:T<:Real) => :(Core.Array{var"#v1", 1} where Core.Int64 <: var"#v1" <: Core.Real),
+        (Dict{K, Vector{V}} where V where K) => :(Base.Dict{var"#v1", Core.Array{var"#v2", 1}} where {var"#v1", var"#v2"}),
+        (Pair{A, B} where B<:A where A) => :(Core.Pair{var"#v1", var"#v2"} where {var"#v1", var"#v2" <: var"#v1"}),
+        # A `where` inside a parameter counts the `where`s around it.
+        (Pair{A, Vector{<:A}} where A) => :(Core.Pair{var"#v1", Core.Array{var"#v2", 1} where var"#v2" <: var"#v1"} where var"#v1")]
+    for (T, ex) in cases
+        @test R.type_expr(names, T) == ex
+        @test R.read_type(reader, ex) == T
+    end
+end
+
+@testitem "a bound that cannot be read is left out, or kept as read when it is an upper one" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    @test R.read_type(reader, :(Core.Array{var"#v1", 1} where var"#v1" <: Main.NoSuchType)) == (Vector{T} where T)
+    @test R.read_type(reader, :(Core.Array{var"#v1", 1} where var"#v1" >: Main.NoSuchType)) == (Vector{T} where T)
+    # A bound read as a type above it: an upper one is still above the type, a lower one is not.
+    @test R.read_type(reader, :(Core.Array{var"#v1", 1} where var"#v1" <: Base.Val{Main.NoSuchType})) ==
+          (Vector{T} where T<:Val)
+    @test R.read_type(reader, :(Core.Array{var"#v1", 1} where var"#v1" >: Base.Val{Main.NoSuchType})) == (Vector{T} where T)
+    # A declaration of another form is no type.
+    @test R.read_type(reader, :(Core.Array{var"#v1", 1} where var"#v1" == Core.Int64)) === nothing
+end
+
+@testitem "a reader counts the parts that it took to be any type" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    R.read_type(reader, R.type_expr(names, Tuple{typeof(sin), Vector{Int}, Val{Int32(1)}}))
+    @test reader.widened[] == 0
+    # An unwritten value.
+    R.read_type(reader, R.type_expr(names, Tuple{Val{1//2}, Int}))
+    @test reader.widened[] == 1
+    # `Core.TypeEgal{X}` of an `X` with a variable.
+    R.read_type(reader, R.type_expr(names, Core.Typeof(Vector)))
+    @test reader.widened[] == 2
+    # What is all unwritten is no type.
+    @test R.read_type(reader, R.unwritten("S")) === nothing
+end
+
+@testitem "the key of a method is the same for each reading of the package, and no other method's" setup=[Package] begin
+    t = R.Target(RegressionTestSelector)
+    a, b = R.Names(t), R.Names(t)
+    own = R.own_methods(t)
+    keys_a = [R.method_key(a, m) for m in own]
+    keys_b = [R.method_key(b, m) for m in own]
+    @test length(own) > 100
+    @test keys_a == keys_b && hash.(keys_a) == hash.(keys_b)
+    @test allunique(keys_a)
+end
+
+@testitem "a type is shown with the module of each name, whatever the module that shows it imports" setup=[Package] begin
+    @test R.shown_type(Base.Iterators.Zip{Tuple{Vector{Int}}}) == "Base.Iterators.Zip{Tuple{Base.Vector{Int64}}}"
+    @test R.shown_type(Tuple{typeof(R.read_trace), String}) == "Tuple{typeof(RegressionTestSelector.read_trace), String}"
+    @test R.shown_type(Type{R.Item}) == "Type{RegressionTestSelector.Item}"
+    @test R.shown_type(Union{Int, Nothing}) == "Union{Nothing, Int64}"
+    # `Test` is imported in the module of this test item.
+    @test R.shown_type(Test.Pass) == "Test.Pass"
+    @test R.shown_type(Vector{<:Real}) == "Base.Vector{<:Real}"
+end
+
+@testitem "a call signature is recorded with its callee, its expression and how it is shown" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    f = R.RecordedSignature(names, Tuple{typeof(R.read_trace), String})
+    @test f.kind == R.FUNCTION && f.callee == :(RegressionTestSelector.var"#read_trace")
+    @test f.signature == :(Tuple{RegressionTestSelector.var"#read_trace", Core.String})
+    @test f.shown == "Tuple{typeof(RegressionTestSelector.read_trace), String}"
+    @test f.names == [Q(:RegressionTestSelector, :read_trace)] && !f.test_callee
+    c = R.RecordedSignature(names, Tuple{Type{R.Item}, String})
+    @test c.kind == R.CONSTRUCTOR && c.callee == :(Type{RegressionTestSelector.Item})
+    @test c.names == [Q(:RegressionTestSelector, :Item)] && !c.test_callee
+    # A callee that is a variable of the signature is unwritten in it, alone.
+    v = R.RecordedSignature(names, Tuple{F, Int} where F<:Function)
+    @test v.kind == R.OTHER_CALLEE && v.callee.head === R.UNWRITTEN
+    @test v.signature == :(Tuple{var"#v1", Core.Int64} where var"#v1" <: Core.Function)
+    @test v.shown == "Tuple{F, Int64} where F<:Function" && !v.test_callee
+    # A closure of a test item is of the code of the tests.
+    closure = x -> x
+    t = R.RecordedSignature(names, Tuple{typeof(closure), R.Target})
+    @test t.kind == R.FUNCTION && t.test_callee && t.names == [Q(:RegressionTestSelector, :Target)]
+end
 
 @testitem "a value of an immutable type that a macro left in code is in the digest by its fields" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
