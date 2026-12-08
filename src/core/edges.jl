@@ -180,9 +180,12 @@ function decode!(g::EdgeGraph, i::Int)
 end
 
 # What the generators dispatch for the specializations `mis`, run again.
-# Every entry of the dispatch cache is retired when this runs, so every call
-# that a generator makes leaves an entry.
+# Every entry of the dispatch cache is retired first, so every call that a
+# generator makes leaves an entry, and what this process dispatched since
+# the last test item (a field of a specialization of a type of the package,
+# read by the recording) is no generator's.
 function regenerated(g::EdgeGraph, mis::Vector{Core.MethodInstance})
+    take_dispatched!(g.target)
     world = Base.get_world_counter()
     foreach(mi -> generate(mi, world), mis)
     return take_dispatched!(g.target)

@@ -423,6 +423,28 @@ end
     end
 end
 
+@noskip @testitem "a generator that runs again owns only what it dispatches" setup=[Package, Processes] begin
+    # The recording dispatches calls of its own after the last test item, which
+    # may involve the package: none of them is a generator's.  Here, a call
+    # that takes a type of the package comes before a run of no generator.
+    mktempdir() do dir
+        pkg = fixture(dir, "GeneratorPkg", "struct Part end", "")
+        code = """
+            using RegressionTestSelector, GeneratorPkg
+            const R = RegressionTestSelector
+            t = R.Target(GeneratorPkg)
+            g = R.EdgeGraph(t)
+            R.take_dispatched!(t)
+            Base.invokelatest(identity, GeneratorPkg.Part())
+            d = R.regenerated(g, Core.MethodInstance[])
+            print(isempty(d.instances) && isempty(d.signatures))
+            """
+        load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')
+        result = run_julia(`$(Base.julia_cmd()) --startup-file=no -e $code`, "JULIA_LOAD_PATH" => load_path)
+        @test result.ok && endswith(result.output, "true")
+    end
+end
+
 @noskip @testitem "a method added to a function that the package did not extend runs every test item" setup=[Package, Processes, Regressions, AbstractCalls] begin
     mktempdir() do dir
         pkg = abstract_case(dir, false)
