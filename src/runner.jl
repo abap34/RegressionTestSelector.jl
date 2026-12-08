@@ -13,14 +13,15 @@ end
 const NO_HOOK = Returns(nothing)
 
 # Runs `items` in one outer test set, which reports and throws at its end
-# when one of them failed; `before` runs before every test item, and `after`
-# after it, with the test item and its module (`item_module`).  The outcomes
-# are filled in as the items run, also when the set throws.
+# when one of them failed; `before` runs before every test item, once its
+# module (`item_module`) is made, and `after` after it, with the test item and
+# its module.  The outcomes are filled in as the items run, also when the set
+# throws.
 function run_items!(outcomes::Vector{Outcome}, items::Vector{Item}, package::Module; before=NO_HOOK, after=NO_HOOK)
     @testset "$(nameof(package))" begin
         for item in items
-            before()
             m = item_module(item, package)
+            before()
             outcome = run_item(item, package, m)
             after(item, m)
             push!(outcomes, outcome)
@@ -102,7 +103,8 @@ function record_items(ordered::Vector{Item}, package::Module, assume::Tuple{Vara
         # The test items define methods and load packages: what follows them
         # runs in the newest world, where those are.
         timed!(timing, "running the test items") do
-            run_items!(outcomes, ordered, package; after=(_, m) -> Base.invokelatest(end_item!, recorder, m))
+            run_items!(outcomes, ordered, package; before=() -> Base.invokelatest(begin_item!, recorder),
+                after=(_, m) -> Base.invokelatest(end_item!, recorder, m))
         end
     finally
         length(outcomes) == length(ordered) && write_recording(dir, recorder, ordered, outcomes)

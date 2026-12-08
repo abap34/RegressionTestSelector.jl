@@ -445,6 +445,60 @@ end
     end
 end
 
+@noskip @testitem "what is dispatched before a test item begins is not its own" setup=[Package, Processes] begin
+    # What the runner dispatches between test items, here a call that takes a
+    # type of the package, is not taken over by the next one.
+    mktempdir() do dir
+        pkg = fixture(dir, "BetweenPkg", "struct Part end", "")
+        code = """
+            using RegressionTestSelector, BetweenPkg
+            const R = RegressionTestSelector
+            r = R.Recorder(R.Baseline(R.Target(BetweenPkg)))
+            Base.invokelatest(identity, BetweenPkg.Part())
+            R.begin_item!(r)
+            R.end_item!(r, Module(:Item))
+            d = only(r.dispatched)
+            # What the script itself dispatched (`Module(:Item)`) takes a module, and is taken.
+            print(!any(mi -> R.involved(r.baseline.target, mi.specTypes), d.instances) && isempty(d.signatures))
+            """
+        load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')
+        result = run_julia(`$(Base.julia_cmd()) --startup-file=no -e $code`, "JULIA_LOAD_PATH" => load_path)
+        @test result.ok && endswith(result.output, "true")
+    end
+end
+
+@noskip @testitem "the module that the runner makes for a test item is not its own" setup=[Package, Processes] begin
+    # Its `using` dispatches calls that take a module, which the recording
+    # takes when a test item dispatches them.
+    mktempdir() do dir
+        pkg = fixture(dir, "MadePkg", "", "")
+        code = """
+            using RegressionTestSelector, MadePkg, Test
+            const R = RegressionTestSelector
+            t = R.Target(MadePkg)
+            r = R.Recorder(R.Baseline(t))
+            items = [R.Item(name, "t.jl", 1, Symbol[], false, Expr(:block)) for name in ("a", "b")]
+            R.run_items!(R.Outcome[], items, MadePkg; before=() -> Base.invokelatest(R.begin_item!, r),
+                after=(_, m) -> Base.invokelatest(R.end_item!, r, m))
+            # What `f()` dispatches that the recording takes.
+            function taken(f)
+                R.take_dispatched!(t)
+                f()
+                return R.take_dispatched!(t).instances
+            end
+            made = taken(() -> R.item_module(items[1], MadePkg))
+            m = R.item_module(items[1], MadePkg)
+            ran = taken(() -> @testset "MadePkg" begin R.run_item(items[1], MadePkg, m) end)
+            # What only making the module dispatches.
+            only_made = setdiff(made, ran)
+            print(!isempty(only_made) && all(d -> isdisjoint(d.instances, only_made), r.dispatched))
+            """
+        load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')
+        result = run_julia(`$(Base.julia_cmd()) --startup-file=no -e $code`, "JULIA_LOAD_PATH" => load_path)
+        @test result.ok && endswith(result.output, "true")
+    end
+end
+
 @noskip @testitem "a method added to a function that the package did not extend runs every test item" setup=[Package, Processes, Regressions, AbstractCalls] begin
     mktempdir() do dir
         pkg = abstract_case(dir, false)

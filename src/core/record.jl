@@ -107,11 +107,24 @@ end
 
 Recorder(baseline::Baseline, timing::Timing=Timing()) = Recorder(baseline, Dispatched[], Module[], ProcessWatch(), timing)
 
-# What a test item dispatched is taken when it ends.  Between test items, the
-# runner dispatches only calls of `Base`, `Test` and this package, which are
-# not involved: nothing needs to be taken when the next one begins.  `m` is
-# the module in which the test item ran (`item_module`), in which the
-# recording reads its code when it is done (`found_flows`).
+# What this process dispatched before a test item begins is no test item's,
+# and is taken and dropped: what the runner did since the test item before
+# ended (`end_item!`), or since the tests began (`Baseline`), and the module
+# that it made for this one (`item_module`), whose `using` dispatches calls
+# that take a module, which `take_dispatched!` takes.
+function begin_item!(r::Recorder)
+    b = r.baseline
+    timed!(r.timing, "walking the dispatch cache") do
+        take_dispatched!(b.target)
+        take_invoked!(b.own)
+    end
+    return nothing
+end
+
+# What a test item dispatched is taken when it ends (`begin_item!` took what
+# came before it).  `m` is the module in which the test item ran
+# (`item_module`), in which the recording reads its code when it is done
+# (`found_flows`).
 function end_item!(r::Recorder, m::Module)
     b = r.baseline
     timed!(r.timing, "walking the dispatch cache") do
