@@ -82,6 +82,71 @@ end
     @test R.read_type(reader, :(Base.Val{error("evaluated")})) == (Val{T} where T)
 end
 
+@testitem "an inner type variable does not take the name of an outer one" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    # The variable `N` of `AbstractArray{T,N}` is another than the `N` around it.
+    for T in Any[AbstractArray{CartesianIndex{N}} where N, OrdinalRange{Int}, (StepRangeLen{T, S} where S) where T]
+        @test R.read_type(reader, R.type_expr(names, T)) == T
+    end
+end
+
+@testitem "a function that only a newer syntax writes reads back" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    # `+%` is no name in the syntax of Julia 1.13, which `Meta.parse` reads by.
+    wrapping = getglobal(Base, Symbol("+%"))
+    T = Tuple{typeof(wrapping), Int, Int}
+    @test R.read_type(reader, R.type_expr(names, T)) == T
+    @test R.read_type(reader, R.type_expr(names, Val{wrapping})) == Val{wrapping}
+end
+
+@testitem "a type that holds a type with a variable as itself reads back as a type above it" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    # `Core.TypeEgal{X}` holds `X` itself (`===`): `X` built again, with
+    # variables of other names, is not it.  `Type{X}` holds what is equal to it.
+    egal = Core.Typeof(Vector)
+    @test egal isa Core.TypeEgal
+    @test R.read_type(reader, R.type_expr(names, egal)) == Type{Vector}
+    for T in Any[Tuple{typeof(convert), egal, Vector{Int}}, Val{egal}, Union{Int, egal}, Core.TypeEgal{Vector{Vector}}]
+        read = R.read_type(reader, R.type_expr(names, T))
+        @test read !== nothing && T <: read
+    end
+    # Without a variable, it is itself.
+    @test R.read_type(reader, R.type_expr(names, Core.TypeEgal{Vector{Int}})) === Core.TypeEgal{Vector{Int}}
+end
+
+@testitem "a type variable that no where binds is unwritten" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    # Its name is not read as a global of that name (`Base.names`).
+    free = Base.unwrap_unionall(NamedTuple{names} where names)
+    @test R.type_expr(names, free).args[2].head === R.UNWRITTEN
+    @test NamedTuple <: R.read_type(reader, R.type_expr(names, free))
+end
+
+@testitem "every method and specialization reads back as its signature or a type above it" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    signatures = Any[]
+    Base.visit(Core.methodtable) do m
+        push!(signatures, m.sig)
+        for mi in Base.specializations(m)
+            mi isa Core.MethodInstance && push!(signatures, mi.specTypes)
+        end
+    end
+    unread, not_holding = Any[], Any[]
+    for T in signatures
+        read = R.read_type(reader, R.signature_expr(names, T))
+        read === nothing ? push!(unread, T) : T <: read || push!(not_holding, T)
+    end
+    @test length(signatures) > 10_000
+    # The first ten, when there are.
+    @test isempty(first(unread, 10))
+    @test isempty(first(not_holding, 10))
+end
+
 @testitem "a type with a part that cannot be read reads back as a type above it" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
     reader = R.TypeReader(names)
