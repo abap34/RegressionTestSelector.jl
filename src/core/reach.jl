@@ -16,6 +16,19 @@ function callee_kind(@nospecialize(callee))
     return OTHER_CALLEE
 end
 
+# The type whose module defines what `callee` calls: the type of a function
+# (`typeof(f)`), `T` of `Type{T}` (`inner_types`), or a type `T` whose values
+# are called; nothing when it is not one type.
+function callee_datatype(@nospecialize(callee))
+    body = Base.unwrap_unionall(callee)
+    if callee_kind(callee) == CONSTRUCTOR
+        inner = body isa DataType ? collect(Any, body.parameters) : inner_types(body)
+        isempty(inner) && return nothing
+        body = Base.unwrap_unionall(first(inner))
+    end
+    return body isa DataType ? body : nothing
+end
+
 """
     own_callee(t, sig) -> Bool
 
@@ -23,17 +36,20 @@ Whether what `sig` calls is a function or type of the package: `f` of
 `typeof(f)`, `T` of `Type{T}`, or a type `T` whose values are called.
 """
 function own_callee(t::Target, @nospecialize(sig))
-    callee = callee_type(sig)
-    kind = callee_kind(callee)
-    kind == FUNCTION && return own_module(t, parentmodule(callee.instance))
-    body = Base.unwrap_unionall(callee)
-    if kind == CONSTRUCTOR
-        # The type `T` of `Type{T}` (`inner_types`).
-        inner = body isa DataType ? collect(Any, body.parameters) : inner_types(body)
-        isempty(inner) && return false
-        body = Base.unwrap_unionall(first(inner))
-    end
-    return body isa DataType && own_module(t, body.name.module)
+    D = callee_datatype(callee_type(sig))
+    return D !== nothing && own_module(t, D.name.module)
+end
+
+"""
+    test_callee(callee) -> Bool
+
+Whether what `callee` calls is a function or type of the code of the tests
+(`test_module`), a closure of a test item among them: it does not exist
+where a selection reads the recording.
+"""
+function test_callee(@nospecialize(callee))
+    D = callee_datatype(callee)
+    return D !== nothing && test_module(D.name.module)
 end
 
 # The callee of a signature as a type of its own, with the variables of the
@@ -86,33 +102,43 @@ lookup_kept(extended::Vector{Any}, @nospecialize(callee)) = !leaf_callee(callee)
 """
     RecordedSignature
 
-The text of a recorded call signature, with what it calls, and the types
-and functions of the package that it names (`type_names`).
+A recorded call signature: what kind of thing it calls, the expressions of
+what it calls and of itself (`signature_expr`), as a person is shown it
+(`shown_type`), the types and functions of the package that it names
+(`type_names`), and whether what it calls is of the code of the tests
+(`test_callee`).
 """
 struct RecordedSignature
     kind::CalleeKind
-    callee::String
-    text::String
+    callee::Expr
+    signature::Expr
+    shown::String
     names::Vector{QualifiedName}
+    test_callee::Bool
 end
 
-RecordedSignature(kind::CalleeKind, callee::String, text::String) = RecordedSignature(kind, callee, text, QualifiedName[])
+# A signature as it is shown by its expression, of a callee of the package.
+RecordedSignature(kind::CalleeKind, callee::Expr, signature::Expr, names::Vector{QualifiedName}=QualifiedName[]) =
+    RecordedSignature(kind, callee, signature, string(signature), names, false)
 
-RecordedSignature(names::Names, @nospecialize(sig)) =
-    RecordedSignature(callee_kind(callee_type(sig)), part_text(names, callee_type(sig)), signature_text(names, sig),
-        type_names(names.target, sig))
+function RecordedSignature(names::Names, @nospecialize(sig))
+    callee = callee_type(sig)
+    return RecordedSignature(callee_kind(callee), part_expr(names, callee), signature_expr(names, sig), shown_type(sig),
+        type_names(names.target, sig), test_callee(callee))
+end
 
 # ---------------------------------------------------------------- reading types
 
-# Where the text of a type (`type_text`) is built back into a type: every
-# loaded module is visible by name, and the stable names of the functions
-# that lowering generated are their names here.  What was read is kept: the
-# same text is asked about for every method that was added.
+# Where the expression of a type (`type_expr`) is built back into a type:
+# every loaded module is visible by name, and the stable names of the
+# functions that lowering generated are their names here.  What was read is
+# kept, by the expression itself: the same expression is asked about for
+# every method that was added.
 struct TypeReader
     scope::Module
     generated::Dict{Symbol,Symbol}   # stable name of a generated function => its name here
-    read::Dict{String,Any}
-    callees::Dict{Tuple{String,String},Bool}
+    read::IdDict{Expr,Any}
+    callees::IdDict{Tuple{Expr,Expr},Bool}
     # How many parts the reader took to be any type (`NotBuilt`), so far.
     widened::Base.RefValue{Int}
 end
@@ -124,16 +150,16 @@ function TypeReader(names::Names)
         isdefined(scope, name) || Core.eval(scope, Expr(:const, Expr(:(=), name, mod)))
     end
     generated = Dict{Symbol,Symbol}(Symbol(stable) => name for (name, stable) in names.stable)
-    return TypeReader(scope, generated, Dict{String,Any}(), Dict{Tuple{String,String},Bool}(), Ref(0))
+    return TypeReader(scope, generated, IdDict{Expr,Any}(), IdDict{Tuple{Expr,Expr},Bool}(), Ref(0))
 end
 
-# The text of a type is made of the expressions that `type_expr` writes; the
-# type is built from them directly, never evaluated.  `NotBuilt()` when the
-# expression has another form or names something that does not exist here
-# (a type of the test code, a value that `type_expr` wrote by its `show`).
+# The type is built from the expressions that `type_expr` writes, never
+# evaluated.  `NotBuilt()` when the expression has another form (a part
+# that is unwritten, `UNWRITTEN`) or names something that does not exist here
+# (a type of the test code).
 # A part of a type that cannot be built is any type (`built_curly`,
 # `built_variable`): what is built is then a supertype of the type that the
-# text names.  A widened part stays a supertype only where a supertype of
+# expression names.  A widened part stays a supertype only where a supertype of
 # the part makes a supertype of the whole: a parameter of `Tuple`, `Union`
 # and `Vararg`, an upper bound.  Elsewhere a parameter becomes a variable
 # bounded above by it, and a lower bound is left out.
@@ -177,12 +203,9 @@ function built(reader::TypeReader, @nospecialize(ex), variables::Vector{Pair{Sym
         parts = Any[built(reader, a, variables) for a in ex.args]
         return any(p -> p isa NotBuilt, parts) ? NotBuilt() : (parts...,)
     elseif ex.head === :call && length(ex.args) == 2
-        callee = ex.args[1] === :typeof ? typeof : built(reader, ex.args[1], variables)
+        callee = built(reader, ex.args[1], variables)
         value = built(reader, ex.args[2], variables)
         value isa NotBuilt && return value
-        # `type_expr` writes `typeof(f)` only for a function `f`: a name that
-        # is another value here (a type) does not name the type of `f`.
-        callee === typeof && return value isa Function ? typeof(value) : NotBuilt()
         # A number of a type that a literal does not tell (`Core.Int32(1)`).
         callee isa DataType && callee <: Number && isprimitivetype(callee) && value isa Number && return callee(value)
         return NotBuilt()
@@ -198,7 +221,10 @@ end
 # bounds; but the number of a `Vararg` is left out.  A widened parameter of a
 # type that is not covariant in it is a variable bounded above by it
 # (`G{Val{_} where _}` would not be above `G{Val{1//2}}`).  `Core.TypeEgal{X}`
-# takes no variable: `Type{X}`, which is above it, takes its place.
+# holds `X` itself (`===`), which a type built here is not when it has a
+# type variable (`Vector`, whose variable has another name here), and takes
+# no variable: `Type{X}`, which is above it and holds what is equal to `X`,
+# takes its place, widened.
 function built_curly(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol,TypeVar}})
     head = built(reader, first(ex.args), variables)
     head isa NotBuilt && return head
@@ -234,7 +260,10 @@ function built_curly(reader::TypeReader, ex::Expr, variables::Vector{Pair{Symbol
             push!(parts, part)
         end
     end
-    isempty(around) || head !== Core.TypeEgal || (parts[1] = Type)
+    if head === Core.TypeEgal && (!isempty(around) || any(has_variables, parts[2:end]))
+        parts[1] = Type
+        reader.widened[] += 1
+    end
     return wrapped(() -> Core.apply_type(parts...), around)
 end
 
@@ -307,17 +336,23 @@ function evaluated(reader::TypeReader, @nospecialize(ex))
     return value isa NotBuilt ? nothing : Some{Any}(value)
 end
 
-# The type that `text` names in this process.  A part that cannot be read (a
-# type of the test code, or one that no longer exists) is taken to be any
-# type (`NotBuilt`); nothing when no type is left.
-function read_type(reader::TypeReader, text::String)
-    get!(reader.read, text) do
-        ex = try
-            Meta.parse(text)
-        catch err
-            rethrow_interrupt(err)
-            return nothing
-        end
+# Whether the type `x` has a type variable in it, bound or not.
+has_variables(@nospecialize(x)) =
+    x isa TypeVar || x isa UnionAll || (x isa Union && (has_variables(x.a) || has_variables(x.b))) ||
+    (x isa DataType && any(has_variables, x.parameters)) ||
+    (x isa Core.TypeofVararg && isdefined(x, :T) && has_variables(x.T)) ||
+    (x isa Type && !(x isa DataType) && !(x isa Union) && any(has_variables, inner_types(x)))
+
+"""
+    read_type(reader, ex) -> Union{Nothing,Type}
+
+The type that the expression `ex` (`type_expr`) names in this process.  A
+part that cannot be built (a type of the test code, one that no longer
+exists, or an unwritten part) is taken to be any type (`NotBuilt`): what is
+built is the type, or a type above it.  Nothing when no type is left.
+"""
+function read_type(reader::TypeReader, ex::Expr)
+    get!(reader.read, ex) do
         value = evaluated(reader, ex)
         value !== nothing && something(value) isa Type ? something(value) : nothing
     end
@@ -328,7 +363,7 @@ end
 
 Whether the added `method` (named `key`) may take over the recorded `call`.
 """
-function may_reach(reader::TypeReader, m::Method, key::String, call::RecordedSignature)
+function may_reach(reader::TypeReader, m::Method, key::Expr, call::RecordedSignature)
     callee = callee_type(m.sig)
     kind = callee_kind(callee)
     if kind != OTHER_CALLEE && call.kind != OTHER_CALLEE
@@ -343,17 +378,15 @@ function may_reach(reader::TypeReader, m::Method, key::String, call::RecordedSig
         meets = reader.callees[pair] = recorded === nothing || typeintersect(recorded, callee) !== Union{}
     end
     meets || return false
-    # A callee that cannot be read here (a closure of a module that the code
-    # of the tests made) does not exist here, where the added method does:
-    # it is not the callee of the method when that is a function or another
-    # type that is not abstract.
-    if read_type(reader, call.callee) === nothing
+    # A callee of the code of the tests (a closure of a test item) does not
+    # exist here, where the added method does: it is not the callee of the
+    # method when that is a function or another type that is not abstract.
+    if call.test_callee
         body = Base.unwrap_unionall(callee)
         body isa DataType && !isabstracttype(body) && return false
     end
-    # Parts of the signature that cannot be read here are types of the test
-    # code, which are taken to be any type.
-    sig = read_type(reader, call.text)
+    # Parts of the signature that cannot be read here are taken to be any type.
+    sig = read_type(reader, call.signature)
     sig === nothing && return true
     return typeintersect(sig, m.sig) !== Union{}
 end

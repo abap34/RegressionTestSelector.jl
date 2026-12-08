@@ -46,22 +46,23 @@ end
 """
     AddedOrGone
 
-A method that was added or is gone since the recording: its key, the types
-and functions of the package that its signature names (`type_names`), and
-whether it is a method of a function or type of the package (`own_callee`).
+A method that was added or is gone since the recording: its signature as a
+person is shown it (`shown_type`), the types and functions of the package
+that its signature names (`type_names`), and whether it is a method of a
+function or type of the package (`own_callee`).
 """
 struct AddedOrGone
-    key::String
+    shown::String
     names::Vector{QualifiedName}
     own_callee::Bool
 end
 
-# The methods added or gone since the recording, by key.
-function added_or_gone_methods(trace::Trace, t::Target, methods::MethodChanges, by_key::Dict{String,Vector{Method}})
-    added = AddedOrGone[AddedOrGone(key, type_names(t, m.sig), own_callee(t, m.sig)) for (key, m) in methods.added]
-    gone = AddedOrGone[AddedOrGone(r.key, r.signature_names, r.own_callee)
+# The methods added or gone since the recording, in the order of how they are shown.
+function added_or_gone_methods(trace::Trace, t::Target, methods::MethodChanges, by_key::Dict{Expr,Vector{Method}})
+    added = AddedOrGone[AddedOrGone(shown_type(m.sig), type_names(t, m.sig), own_callee(t, m.sig)) for (_, m) in methods.added]
+    gone = AddedOrGone[AddedOrGone(r.shown, r.signature_names, r.own_callee)
                        for r in (trace.methods[id] for id in methods.changed) if !haskey(by_key, r.key)]
-    return sort!([added; gone]; by=a -> a.key)
+    return sort!([added; gone]; by=a -> a.shown)
 end
 
 # Whether the `k`th test item names `name` of the package: its code means it
@@ -112,7 +113,7 @@ function reason(::Reflection, c::ReflectionChanges, trace::Trace, k::Int)
         class = q.class
         if class == WHOLE_TABLE
             isempty(c.added_or_gone) && continue
-            return string("it asks of ", query_text(q), ", and a method was added or is gone: ", call_text(first(c.added_or_gone).key))
+            return string("it asks of ", query_text(q), ", and a method was added or is gone: ", call_text(first(c.added_or_gone).shown))
         elseif class == SOME_METHODS
             for a in c.added_or_gone
                 # What code of Base asks of the methods is about functions of
@@ -121,7 +122,7 @@ function reason(::Reflection, c::ReflectionChanges, trace::Trace, k::Int)
                 reached_query(q) && a.own_callee && continue
                 any(name -> names_in_item(trace, k, name), a.names) || continue
                 return string("it asks of ", query_text(q), ", and a method that it may ask about was added or is gone: ",
-                    call_text(a.key))
+                    call_text(a.shown))
             end
         elseif class == MODULE_NAMES
             c.exports === nothing && continue

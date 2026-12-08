@@ -20,20 +20,20 @@ reached, and for the code that ran when the package loaded, which do not
 involve the package (`note_lookup!`): each once (`lookups`), by index for
 each test item (`items`) and for the code that ran when the package loaded
 (`loaded`); with the callees that the package extended (`extended_callees`,
-by text), of which the lookups were kept (`lookup_kept`).
+by expression), of which the lookups were kept (`lookup_kept`).
 """
 struct DispatchRecord
     lookups::Vector{RecordedSignature}
     items::Vector{Vector{Int}}
     loaded::Vector{Int}
-    extended::Vector{String}
+    extended::Vector{Expr}
 end
 
 function record(::Dispatch, run)
     table = SignatureTable(run.names)
     items = [type_ids!(table, u.lookups) for u in run.uses]
-    loaded = sort!(unique!(Int[text_id!(table, s) for s in run.loaded_lookups]))
-    extended = String[part_text(run.names, c) for c in extended_callees(run.target, run.methods)]
+    loaded = sort!(unique!(Int[signature_id!(table, s) for s in run.loaded_lookups]))
+    extended = Expr[part_expr(run.names, c) for c in extended_callees(run.target, run.methods)]
     return DispatchRecord(table.signatures, items, loaded, extended)
 end
 
@@ -48,25 +48,25 @@ methods that were added, by name.
 """
 struct MethodChanges
     changed::Set{Int}
-    added::Vector{Pair{String,Method}}
+    added::Vector{Pair{Expr,Method}}
 end
 
-MethodChanges() = MethodChanges(Set{Int}(), Pair{String,Method}[])
+MethodChanges() = MethodChanges(Set{Int}(), Pair{Expr,Method}[])
 
 """
-    methods_by_key(t, names) -> Dict{String,Vector{Method}}
+    methods_by_key(t, names) -> Dict{Expr,Vector{Method}}
 
 The methods of the package `t` as it is loaded now, by name
 (`method_key`): two methods may have the same name.
 """
 function methods_by_key(t::Target, names::Names)
-    out = Dict{String,Vector{Method}}()
+    out = Dict{Expr,Vector{Method}}()
     foreach(m -> push!(get!(Vector{Method}, out, method_key(names, m)), m), own_methods(t))
     return out
 end
 
 # How the methods `now`, by name, differ from the recorded ones.
-function method_changes(trace::Trace, names::Names, now::Dict{String,Method})
+function method_changes(trace::Trace, names::Names, now::Dict{Expr,Method})
     changed = Set{Int}()
     for (id, r) in enumerate(trace.methods)
         m = get(now, r.key, nothing)
@@ -78,14 +78,14 @@ function method_changes(trace::Trace, names::Names, now::Dict{String,Method})
         end
     end
     recorded = Set(r.key for r in trace.methods)
-    added = Pair{String,Method}[key => m for (key, m) in now if !(key in recorded)]
-    return MethodChanges(changed, added)
+    added = Pair{Expr,Method}[key => m for (key, m) in now if !(key in recorded)]
+    return MethodChanges(changed, sort!(added; by=((key, _),) -> string(key)))
 end
 
 # The ids of the recorded signatures `signatures` that one of the added
 # methods may take over.
 function reached_signatures(signatures::Vector{RecordedSignature}, reader::TypeReader,
-                            added::Vector{Pair{String,Method}})
+                            added::Vector{Pair{Expr,Method}})
     reached = Set{Int}()
     isempty(added) && return reached
     for (id, call) in enumerate(signatures)
@@ -102,13 +102,13 @@ may meet (`lookup_kept`): its callee is reached only with a type or
 function of the package, of a package that it depends on directly, or of the
 tests (`always_involved`), whose lookups involve them and are among the
 recorded call signatures; or it is below a callee that the package extended
-when it was recorded (`extended`, by text).
+when it was recorded (`extended`, by expression).
 """
-function lookups_kept(t::Target, reader::TypeReader, extended::Vector{String}, m::Method)
+function lookups_kept(t::Target, reader::TypeReader, extended::Vector{Expr}, m::Method)
     c = whole_callee(m.sig)
     always_involved(t, c) && return true
-    return any(extended) do text
-        e = read_type(reader, text)
+    return any(extended) do ex
+        e = read_type(reader, ex)
         return e !== nothing && c <: e
     end
 end
@@ -137,7 +137,7 @@ reader of recorded types, and the names of this process.
 """
 struct DispatchChanges
     methods::MethodChanges
-    by_key::Dict{String,Vector{Method}}
+    by_key::Dict{Expr,Vector{Method}}
     pending::Set{Int}
     reached::Set{Int}
     matched::Set{Int}
@@ -149,7 +149,7 @@ function change(::Dispatch, ctx::Comparison)
     trace, t = ctx.trace, ctx.t
     by_key = methods_by_key(t, ctx.names)
     clash = findfirst(ms -> length(ms) > 1, by_key)
-    clash === nothing || return RunAll("two methods of the package have the signature $clash")
+    clash === nothing || return RunAll("two methods of the package have the signature " * call_text(first(by_key[clash])))
     compared = method_changes(trace, ctx.names, Dict(key => only(ms) for (key, ms) in by_key))
     # A method of an extension that is not loaded yet is not gone: unchanged
     # when the files of the extension are, else changed, and no piracy (`Piracy`).
@@ -165,10 +165,10 @@ function change(::Dispatch, ctx::Comparison)
     methods = MethodChanges(setdiff(compared.changed, unchanged), compared.added)
     reader = TypeReader(ctx.names)
     kept = recorded(trace, Dispatch())
-    for (key, m) in sort(methods.added; by=first)
+    for (_, m) in methods.added
         lookups_kept(t, reader, kept.extended, m) && continue
         return RunAll("a method was added to a function that the package did not extend when it was recorded, " *
-                      "whose abstract lookups were not kept: " * call_text(key))
+                      "whose abstract lookups were not kept: " * call_text(m))
     end
     reached = reached_signatures(trace.signatures, reader, methods.added)
     matched = reached_signatures(kept.lookups, reader, methods.added)
@@ -182,7 +182,7 @@ function reason(::Dispatch, c::DispatchChanges, trace::Trace, k::Int)
     i = findfirst(in(c.methods.changed), r.methods)
     if i !== nothing
         m = trace.methods[r.methods[i]]
-        return string("uses a changed method: ", call_text(m.key), " (", relative_to(m.file, c.names.target.dir), ":", m.line,
+        return string("uses a changed method: ", call_text(m), " (", relative_to(m.file, c.names.target.dir), ":", m.line,
             ")")
     end
     any(in(c.reached), r.signatures) && return "its calls may reach an added method"
@@ -200,20 +200,20 @@ function shown(::Dispatch, c::DispatchChanges, trace::Trace)
     changed = changed_method_notes(c, trace)
     lookups = recorded(trace, Dispatch()).lookups
     added = ShownRow[]
-    for (key, m) in sort(c.methods.added; by=first)
-        push!(added, row(call_text(key), "added"; location=Location((String(m.file), m.line))))
+    for (key, m) in c.methods.added
+        push!(added, row(call_text(m), "added"; location=Location((String(m.file), m.line))))
         taken = taken_over(c, trace.signatures, c.reached, key, m)
         matched = taken_over(c, lookups, c.matched, key, m)
         isempty(taken) && isempty(matched) && push!(added, row("which takes over no recorded call"))
-        append!(added, listed_rows("which may take over ", [trace.signatures[id].text for id in taken]))
-        append!(added, listed_rows("which may match the lookup ", [lookups[id].text for id in matched]))
+        append!(added, listed_rows("which may take over ", trace.signatures[taken]))
+        append!(added, listed_rows("which may match the lookup ", lookups[matched]))
     end
     return [Shown("methods", ShownRow[], changed, Pair{Int,String}[]), Shown("added", added)]
 end
 
 function notes(::Dispatch, c::DispatchChanges, trace::Trace)
     methods = changed_method_notes(c, trace)
-    signatures = Pair{Int,String}[id => "an added method may take it over: " * call_text(key)
+    signatures = Pair{Int,String}[id => "an added method may take it over: " * call_text(m)
                                   for (key, m) in c.methods.added
                                   for id in taken_over(c, trace.signatures, c.reached, key, m)]
     return (methods, signatures)
@@ -221,14 +221,14 @@ end
 
 # Which of the recorded call signatures `signatures` that are `reached` the
 # added method `m` (of key `key`) may take over.
-taken_over(c::DispatchChanges, signatures::Vector{RecordedSignature}, reached::Set{Int}, key::String, m::Method) =
+taken_over(c::DispatchChanges, signatures::Vector{RecordedSignature}, reached::Set{Int}, key::Expr, m::Method) =
     Int[id for id in sort!(collect(reached)) if may_reach(c.reader, m, key, signatures[id])]
 
-# Rows of the call signatures `texts`, the first after `lead`, the others
+# Rows of the call signatures `signatures`, the first after `lead`, the others
 # below it.
-listed_rows(lead::String, texts::Vector{String}) =
-    ShownRow[row(string(j == 1 ? lead : repeat(' ', length(lead)), call_text(text))) for (j, text) in enumerate(texts)]
+listed_rows(lead::String, signatures::Vector{RecordedSignature}) =
+    ShownRow[row(string(j == 1 ? lead : repeat(' ', length(lead)), call_text(s))) for (j, s) in enumerate(signatures)]
 
 # ------------------------------------------------------------------ no run
 
-unrecorded(::Dispatch, trace) = DispatchRecord(RecordedSignature[], [Int[] for _ in trace.items], Int[], String[])
+unrecorded(::Dispatch, trace) = DispatchRecord(RecordedSignature[], [Int[] for _ in trace.items], Int[], Expr[])

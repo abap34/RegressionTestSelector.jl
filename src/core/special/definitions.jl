@@ -274,7 +274,7 @@ function constant_changes(trace::Trace, t::Target, now::Vector{Definition})
     unfollowed === nothing || return unfollowed
     refs = recorded(trace, Definitions()).method_refs
     for (id, m) in enumerate(trace.methods)
-        is_macro(trace, id) && means_any(refs[id], names) && return RunAll("a macro of the package reads a changed constant: $(m.key)")
+        is_macro(trace, id) && means_any(refs[id], names) && return RunAll("a macro of the package reads a changed constant: $(call_text(m))")
     end
     # A type definition names it without its module (`NTuple{N,Int}`), in its syntax.
     wanted = Set{Symbol}(n.name for n in names)
@@ -365,7 +365,7 @@ function reason(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
     r = trace.items[k]
     i = findfirst(in(c.touched.methods), r.methods)
     i === nothing || return string("uses a method that reads a changed type or constant: ",
-        call_text(trace.methods[r.methods[i]].key))
+        call_text(trace.methods[r.methods[i]]))
     any(in(c.touched.signatures), r.signatures) && return "its calls involve a changed type"
     means_any(r.names.refs, c.touched.names) && return "its code names a name that a changed type or constant reaches"
     return nothing

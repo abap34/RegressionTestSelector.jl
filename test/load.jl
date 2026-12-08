@@ -96,7 +96,7 @@ end
         @test record_assuming_workloads!(pkg).ok
         loaded = recording(pkg)
         @test loaded.assume == (R.ASSUME_WORKLOADS,)
-        @test !any(id -> occursin("double", loaded.methods[id].key), R.recorded(loaded, R.LoadTime()).methods)
+        @test !any(id -> loaded.methods[id].name === :double, R.recorded(loaded, R.LoadTime()).methods)
         plan = planned(pkg, WORK_SOURCE => ("double(x) = 2x" => "double(x) = x + x"))
         @test plan.scope == "some"
         @test chosen(plan) == ["double"]

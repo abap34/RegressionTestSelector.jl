@@ -23,9 +23,9 @@ macro of the package that such code calls counts.  Where top-level code
 that calls a macro only defines methods, it is followed by them
 (`ASSUME_MACROS`), and a test item that calls a macro dispatches it.
 """
-function macro_change(trace::Trace, methods::MethodChanges, by_key::Dict{String,Vector{Method}}, now::Vector{Definition})
-    changed_macros = Pair{String,Symbol}[trace.methods[id].key => trace.methods[id].name for id in methods.changed]
-    added_macros = Pair{String,Symbol}[key => m.name for (key, m) in methods.added]
+function macro_change(trace::Trace, methods::MethodChanges, by_key::Dict{Expr,Vector{Method}}, now::Vector{Definition})
+    changed_macros = Pair{String,Symbol}[trace.methods[id].shown => trace.methods[id].name for id in methods.changed]
+    added_macros = Pair{String,Symbol}[shown_type(m.sig) => m.name for (_, m) in methods.added]
     macros = filter!(is_macro ∘ last, [changed_macros; added_macros])
     isempty(macros) && return nothing
     keys = first.(macros)

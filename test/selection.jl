@@ -185,7 +185,7 @@ end
         recorded.ok || (@info "recording failed" recorded.output; return)
         t = recording(pkg)
         # Each method as a call, with the one that it was reached from ("" for the run) and the nodes of other modules between.
-        reached(r) = Dict(R.call_text(t.methods[m].key) => (p == 0 ? "" : R.call_text(t.methods[p].key), n)
+        reached(r) = Dict(R.call_text(t.methods[m]) => (p == 0 ? "" : R.call_text(t.methods[p]), n)
                           for (m, p, n) in zip(r.methods, r.parents, r.through))
         describe, total = reached(t.items[1]), reached(t.items[2])
         @test describe["ReachedEdges.describe(::Any)"] == ("", 0)

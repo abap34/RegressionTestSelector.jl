@@ -10,9 +10,9 @@
         R.RecordedItem(item.name, item.file, item.line, false, outcome, methods, parents, through, signatures,
             item.setup, R.located_text(item.code), names)
     julia(version) = R.Environment() => R.EnvironmentRecord(version, R.Dependency[])
-    const TRACE = R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3),
-            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4)],
-        signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}")],
+    const TRACE = R.Trace(; methods=[R.RecordedMethod(:(Tuple{typeof(P.f), P.T}), "d1", "/p/src/P.jl", 3),
+            R.RecordedMethod(:(Tuple{typeof(P.g)}), "d2", "/p/src/P.jl", 4)],
+        signatures=[R.RecordedSignature(R.FUNCTION, :(typeof(P.f)), :(Tuple{typeof(P.f), P.T}))],
         items=[recorded_item(items[1], R.Outcome(2, 0, 0, 0, 0.5), [1], [1];
                 names=R.CodeNames([Q(:P, :T), Q(:P, :f)], [:f, :x], [(:P,)], R.Query[])),
             recorded_item(items[2], R.Outcome(1, 0, 0, 0, 0.25), [2], Int[])],
@@ -23,17 +23,17 @@
     const NAMES = R.Names(T)
     # What `Dispatch` finds when the recorded methods `changed` changed; P is
     # not loaded here, so they are gone.
-    dispatch(changed) = R.Dispatch() => R.DispatchChanges(R.MethodChanges(Set(changed), Pair{String,Method}[]),
-        Dict{String,Vector{Method}}(), Set{Int}(), Set{Int}(), Set{Int}(), R.TypeReader(NAMES), NAMES)
+    dispatch(changed) = R.Dispatch() => R.DispatchChanges(R.MethodChanges(Set(changed), Pair{Expr,Method}[]),
+        Dict{Expr,Vector{Method}}(), Set{Int}(), Set{Int}(), Set{Int}(), R.TypeReader(NAMES), NAMES)
     const CHANGED = R.Changes(dispatch([1]))
     lines_of(f, args...) = split(sprint(f, args...), '\n')
     # A test item "t" whose run reached f, whose code leads to g, and to h
     # past three nodes of other modules; it called f, and `sum` with g.
-    const TREE = R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d1", "/p/src/P.jl", 3),
-            R.RecordedMethod("Tuple{typeof(P.g)}", "d2", "/p/src/P.jl", 4),
-            R.RecordedMethod("Tuple{typeof(P.h), Core.Any}", "d3", "/p/src/P.jl", 5)],
-        signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}"),
-            R.RecordedSignature(R.FUNCTION, "typeof(Base.sum)", "Tuple{typeof(Base.sum), typeof(P.g), Core.Array{P.T, 1}}")],
+    const TREE = R.Trace(; methods=[R.RecordedMethod(:(Tuple{typeof(P.f), P.T}), "d1", "/p/src/P.jl", 3),
+            R.RecordedMethod(:(Tuple{typeof(P.g)}), "d2", "/p/src/P.jl", 4),
+            R.RecordedMethod(:(Tuple{typeof(P.h), Core.Any}), "d3", "/p/src/P.jl", 5)],
+        signatures=[R.RecordedSignature(R.FUNCTION, :(typeof(P.f)), :(Tuple{typeof(P.f), P.T})),
+            R.RecordedSignature(R.FUNCTION, :(typeof(Base.sum)), :(Tuple{typeof(Base.sum), typeof(P.g), Core.Array{P.T, 1}}))],
         items=[recorded_item(R.Item("t", "/p/test/runtests.jl", 8, Symbol[], false, :(@test f(x) == 1)),
             R.Outcome(1, 0, 0, 0, 0.5), [1, 2, 3], [1, 2]; parents=[0, 1, 1], through=[0, 0, 3])],
         records=(julia("1.15"),))
@@ -70,6 +70,10 @@ end
     @test R.SignatureCall("Tuple{Shapes.Poly, Core.Int64}").callee == :(::Shapes.Poly)
     @test R.SignatureCall("Tuple{").callee === nothing
     @test R.SignatureCall("Shapes.Circle").callee === nothing
+    # A method, and a recorded method or call, from how it is shown (`shown_type`).
+    @test R.call_text(which(R.read_trace, (String,))) == "RegressionTestSelector.read_trace(::AbstractString)"
+    names = R.Names(R.Target(RegressionTestSelector))
+    @test R.call_text(R.RecordedSignature(names, Tuple{Type{R.Item}, String})) == "RegressionTestSelector.Item(::String)"
 end
 
 @testitem "paths are written relative to the directory of every recorded file" setup=[Package, Explained] begin

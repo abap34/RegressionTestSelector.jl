@@ -11,13 +11,16 @@ end
         R.Definition(R.EXPORT_KIND, "src/a.jl", (:A,), R.NO_NAME, "export T"),
         R.Definition(R.OTHER_KIND, "src/a.jl", (:A,), :B, "module B")]
     bindings = [R.Binding((:Pkg,), :sqrt, Q(:Base, :sqrt)), R.Binding((:Pkg, :A), :x, R.AMBIGUOUS_BINDING)]
-    methods = [R.RecordedMethod("Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3, (:Pkg, :Inner), [Q(:Pkg, :T), Q(:Pkg, :f)],
-            false, :f),
-        R.RecordedMethod("Tuple{typeof(Pkg.g)}", "", "src/b.jl", 10),
-        R.RecordedMethod("Tuple{Pkg.var\"#@m\", LineNumberNode, Module}", "def", "src/b.jl", 12, (:Pkg,), R.QualifiedName[], true,
-            Symbol("@m"))]
-    signatures = [R.RecordedSignature(R.FUNCTION, "typeof(Pkg.f)", "Tuple{typeof(Pkg.f), Pkg.T}", [Q(:Pkg, :T), Q(:Pkg, :f)]),
-        R.RecordedSignature(R.CONSTRUCTOR, "Type{Pkg.T}", "Tuple{Type{Pkg.T}, Int64}")]
+    methods = [R.RecordedMethod(:(Tuple{Pkg.var"#f", Pkg.T}), "Tuple{typeof(Pkg.f), Pkg.T}", "abc123", "src/a.jl", 3,
+            (:Pkg, :Inner), [Q(:Pkg, :T), Q(:Pkg, :f)], false, :f),
+        R.RecordedMethod(:(Tuple{Pkg.var"#g"}), "", "src/b.jl", 10),
+        R.RecordedMethod(:(Tuple{Pkg.var"#@m", Core.LineNumberNode, Core.Module}), "def", "src/b.jl", 12, (:Pkg,),
+            R.QualifiedName[], true, Symbol("@m"))]
+    signatures = [R.RecordedSignature(R.FUNCTION, :(Pkg.var"#f"), :(Tuple{Pkg.var"#f", Pkg.T}), "Tuple{typeof(Pkg.f), Pkg.T}",
+            [Q(:Pkg, :T), Q(:Pkg, :f)], false),
+        R.RecordedSignature(R.CONSTRUCTOR, :(Type{Pkg.T}), :(Tuple{Type{Pkg.T}, Core.Int64})),
+        R.RecordedSignature(R.FUNCTION, :(Main.var"#1#2"), :(Tuple{Main.var"#1#2", Core.Int64}), "Tuple{var\"#1#2\", Int64}",
+            R.QualifiedName[], true)]
     items = [R.RecordedItem("a test\titem", "test/a.jl", 5, false, R.Outcome(3, 1, 0, 2, 0.25), [1, 2], [0, 1], [0, 3],
             [2], [:Setup, :More], "@test f(T(1)) == 1\n@test true",
             R.CodeNames([Q(:Pkg, :T), Q(:Pkg, :f)], [:f, Symbol("a b")], [(:Pkg,), (:Pkg, :A)],
@@ -40,9 +43,10 @@ end
                 R.Query(R.SOME_METHODS, Q(:Base, :which), :jl_gf_invoke_lookup)],
             R.Query[]],
         R.Dispatch() => R.DispatchRecord(
-            [R.RecordedSignature(R.FUNCTION, "typeof(Base.ndims)", "Tuple{typeof(Base.ndims), AbstractVector{Int64}}"),
-                R.RecordedSignature(R.OTHER_CALLEE, "F", "Tuple{F, Any} where F<:Function")],
-            [[1, 2], Int[]], [2], ["typeof(Base.ndims)", "Type{T} where T<:Number"]))
+            [R.RecordedSignature(R.FUNCTION, :(Base.var"#ndims"), :(Tuple{Base.var"#ndims", Core.AbstractArray{Core.Int64, 1}})),
+                R.RecordedSignature(R.OTHER_CALLEE, Expr(R.UNWRITTEN, "F"),
+                    :(Tuple{var"#v1", Core.Any} where var"#v1" <: Core.Function))],
+            [[1, 2], Int[]], [2], [:(Base.var"#ndims"), :(Type{var"#v1"} where var"#v1" <: Core.Number)]))
     t = R.Trace(; assume=(R.ASSUME_WORKLOADS,), methods, signatures, snippets=Dict(:Setup => "const X = 1", :More => "y = 2"),
         items, extensions=["PkgExt" => "abc", "Other Ext" => "def"], timing=["preparing" => 0.5, "finishing" => 0.125],
         records=kept)
@@ -51,10 +55,9 @@ end
         @test !isfile(path * ".partial")
         back = R.read_trace(path)
         @test back.assume == (R.ASSUME_WORKLOADS,)
-        @test [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee, m.name) for m in back.methods] ==
-              [(m.key, m.digest, m.file, m.line, m.mod, m.signature_names, m.own_callee, m.name) for m in methods]
-        @test [(s.kind, s.callee, s.text, s.names) for s in back.signatures] ==
-              [(s.kind, s.callee, s.text, s.names) for s in signatures]
+        fields(x) = [getfield(x, f) for f in fieldnames(typeof(x))]
+        @test fields.(back.methods) == fields.(methods)
+        @test fields.(back.signatures) == fields.(signatures)
         @test back.snippets == t.snippets
         @test [(i.name, i.file, i.line, i.noskip, i.outcome, i.methods, i.parents, i.through, i.signatures, i.setup, i.body)
                for i in back.items] ==
@@ -78,8 +81,7 @@ end
         @test R.recorded(back, R.Exports()) == last(kept[5])
         @test R.recorded(back, R.Reflection()) == last(kept[6])
         p, written = R.recorded(back, R.Dispatch()), last(kept[7])
-        @test [(s.kind, s.callee, s.text, s.names) for s in p.lookups] ==
-              [(s.kind, s.callee, s.text, s.names) for s in written.lookups]
+        @test fields.(p.lookups) == fields.(written.lookups)
         @test (p.items, p.loaded, p.extended) == (written.items, written.loaded, written.extended)
         # The handlers that keep nothing.
         @test all(h -> R.recorded(back, h) === nothing, (R.ItemState(), R.Macros(), R.Piracy()))

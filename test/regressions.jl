@@ -456,6 +456,7 @@ end
 @noskip @testitem "a subtype of Function is written by the name of its type" setup=[Package, Processes] begin
     # The name of a subtype of `Function` (`nameof`) is the name of its type,
     # whose global is the type: `typeof` of it would read back as `DataType`.
+    # Every type is written by the name of its type.
     mktempdir() do dir
         pkg = fixture(dir, "CallablePkg", "struct Op <: Function end\nstruct ParametricOp{T} <: Function end", "")
         code = """
@@ -464,10 +465,10 @@ end
             const C = CallablePkg
             names = R.Names(R.Target(C))
             reader = R.TypeReader(names)
-            exact = all(T -> R.read_type(reader, R.type_text(names, T)) == T,
+            exact = all(T -> R.read_type(reader, R.type_expr(names, T)) == T,
                 Any[C.Op, Tuple{C.Op, Int}, C.ParametricOp{Int}, Tuple{C.ParametricOp{Int}, Int}])
-            # A value of such a type is written by its `show`, and read back as any value.
-            wider = Val{C.Op()} <: R.read_type(reader, R.type_text(names, Val{C.Op()}))
+            # A value of such a type, which no name holds, is unwritten, and read back as any value.
+            wider = Val{C.Op()} <: R.read_type(reader, R.type_expr(names, Val{C.Op()}))
             print(exact, " ", wider)
             """
         load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')

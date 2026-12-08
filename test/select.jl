@@ -10,19 +10,19 @@
         R.Outcome(1, passed ? 0 : 1, 0, 0, 0.0), [1], [0], [0], [1], [:S], R.located_text(test_item().code), names)
     function trace_with(r)
         items = r === nothing ? R.RecordedItem[] : [r]
-        return R.Trace(; methods=[R.RecordedMethod("Tuple{typeof(P.f), P.T}", "d", "src/P.jl", 3, (:P,), [Q(:P, :T), Q(:P, :f)])],
-            signatures=[R.RecordedSignature(R.FUNCTION, "typeof(P.f)", "Tuple{typeof(P.f), P.T}", [Q(:P, :T), Q(:P, :f)])],
+        return R.Trace(; methods=[R.RecordedMethod(:(Tuple{typeof(P.f), P.T}), "d", "src/P.jl", 3, (:P,), [Q(:P, :T), Q(:P, :f)])],
+            signatures=[R.RecordedSignature(R.FUNCTION, :(typeof(P.f)), :(Tuple{typeof(P.f), P.T}), [Q(:P, :T), Q(:P, :f)])],
             snippets=Dict(:S => "x = 1"), items,
             records=(R.Definitions() => R.DefinitionsRecord(R.Definition[], Union{Nothing,Vector{R.QualifiedName}}[[Q(:P, :C)]]),
                 R.Dispatch() => R.DispatchRecord(
-                    [R.RecordedSignature(R.FUNCTION, "typeof(Base.ndims)", "Tuple{typeof(Base.ndims), AbstractVector{Int64}}")],
-                    [[1] for _ in items], Int[], ["typeof(Base.ndims)"])))
+                    [R.RecordedSignature(R.FUNCTION, :(typeof(Base.ndims)), :(Tuple{typeof(Base.ndims), AbstractVector{Int64}}))],
+                    [[1] for _ in items], Int[], [:(typeof(Base.ndims))])))
     end
     const T = R.Target(RegressionTestSelector)
     const NAMES = R.Names(T)
     # What the handlers of the core and the definitions and exports found.
     dispatch(; changed=Int[], reached=Int[], matched=Int[]) = R.Dispatch() => R.DispatchChanges(
-        R.MethodChanges(Set(changed), Pair{String,Method}[]), Dict{String,Vector{Method}}(), Set{Int}(), Set(reached),
+        R.MethodChanges(Set(changed), Pair{Expr,Method}[]), Dict{Expr,Vector{Method}}(), Set{Int}(), Set(reached),
         Set(matched), R.TypeReader(NAMES), NAMES)
     definitions(; touched_methods=Int[], touched_signatures=Int[], types=Set{R.QualifiedName}()) = R.Definitions() =>
         R.DefinitionChanges(R.TypeChanges(), Set{R.QualifiedName}(), R.Touched(Set(touched_methods), Set(touched_signatures), types))
@@ -131,48 +131,58 @@ end
 
 @testitem "no method of the package takes a call of a function of the code of the tests" setup=[Package] begin
     t = R.Target(RegressionTestSelector)
-    reader = R.TypeReader(R.Names(t))
+    names = R.Names(t)
+    reader = R.TypeReader(names)
     m = which(R.read_trace, (String,))
-    key = R.method_key(R.Names(t), m)
-    for callee in ("Main.anonymous.var\"#1#2\"", "Main.var\"@testitem a\".var\"#3#4\"", "typeof(Main.helper)")
-        call = R.RecordedSignature(R.FUNCTION, callee, "Tuple{$callee, Core.String}")
-        @test !R.may_reach(reader, m, key, call)
+    key = R.method_key(names, m)
+    # Whether a callee is of the code of the tests is known when it is recorded.
+    @test R.test_callee(typeof(x -> x))
+    @test R.test_callee(Type{Val{x -> x}}) == false && R.test_callee(Type{typeof(x -> x)})
+    @test !R.test_callee(typeof(R.read_trace)) && !R.test_callee(Type{R.Item}) && !R.test_callee(Function)
+    # A call of a callee of the code of the tests, which does not exist here.
+    test_call(kind, callee, arguments...) =
+        R.RecordedSignature(kind, callee, Expr(:curly, :Tuple, callee, arguments...), "", R.QualifiedName[], true)
+    for callee in (:(Main.anonymous.var"#1#2"), :(Main.var"@testitem a".var"#3#4"), :(Main.var"#helper"))
+        @test !R.may_reach(reader, m, key, test_call(R.FUNCTION, callee, :(Core.String)))
     end
-    own = R.RecordedSignature(R.FUNCTION, "typeof(RegressionTestSelector.read_trace)",
-        "Tuple{typeof(RegressionTestSelector.read_trace), Core.String}")
-    @test R.may_reach(reader, m, key, own)
-    # A callee that cannot be read does not exist here: a function of the
-    # package is not it.  A method of an abstract callee may be its method,
-    # and the arguments decide.
-    closure = "Main.anonymous.var\"#1#2\""
-    closure_call(arguments) = R.RecordedSignature(R.OTHER_CALLEE, closure, "Tuple{$closure, $arguments}")
-    @test !R.may_reach(reader, m, key, closure_call("Core.String"))
+    own = R.RecordedSignature(names, Tuple{typeof(R.read_trace), String})
+    @test !own.test_callee && R.may_reach(reader, m, key, own)
+    # A callee that cannot be read but is not of the tests (a function that
+    # is gone) may be anything.
+    gone = R.RecordedSignature(R.FUNCTION, :(RegressionTestSelector.var"#gone"),
+        :(Tuple{RegressionTestSelector.var"#gone", Core.String}))
+    @test R.may_reach(reader, m, key, gone)
+    # A callee of the tests is not a function of the package.  A method of an
+    # abstract callee may be its method, and the arguments decide.
+    closure = :(Main.anonymous.var"#1#2")
+    @test !R.may_reach(reader, m, key, test_call(R.OTHER_CALLEE, closure, :(Core.String)))
     holder = Module(:Holder)
     Core.eval(holder, :(abstract type Callable end))
     Core.eval(holder, :(struct Concrete <: Callable end))
     Core.eval(holder, :((c::Callable)(x::String) = 1))
     callable = Base.invokelatest(() -> which(getglobal(holder, :Concrete)(), (String,)))
-    for (arguments, reaches) in (("Core.Module, Core.Float64", false), ("Core.String", true))
-        @test R.may_reach(reader, callable, "callable", closure_call(arguments)) == reaches
+    callable_key = R.method_key(names, callable)
+    for (arguments, reaches) in (((:(Core.Module), :(Core.Float64)), false), ((:(Core.String),), true))
+        @test R.may_reach(reader, callable, callable_key, test_call(R.OTHER_CALLEE, closure, arguments...)) == reaches
     end
 end
 
 @testitem "a recorded method of an extension is known by its file, else by the names in its signature" setup=[Package] begin
     method(key, file, signature_names) = R.RecordedMethod(key, "digest", file, 1, (), signature_names)
     names = ["PkgMakieExt", "PkgRandomExt"]
-    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt.jl", [Q(:PkgMakieExt, :f)]), names) == "PkgMakieExt"
-    @test R.extension_of(method("PkgMakieExt.f(::Int)", "/p/ext/PkgMakieExt/a.jl", R.QualifiedName[]), names) == "PkgMakieExt"
+    @test R.extension_of(method(:(Tuple{typeof(PkgMakieExt.f), Int}), "/p/ext/PkgMakieExt.jl", [Q(:PkgMakieExt, :f)]), names) == "PkgMakieExt"
+    @test R.extension_of(method(:(Tuple{typeof(PkgMakieExt.f), Int}), "/p/ext/PkgMakieExt/a.jl", R.QualifiedName[]), names) == "PkgMakieExt"
     # A file of the package, as the definitions name it.
     @test R.extension_of("ext/PkgRandomExt.jl", names) == "PkgRandomExt"
     @test R.extension_of("ext/PkgRandomExt.txt", names) === nothing
     @test R.extension_of("src/PkgRandomExt.jl", names) === nothing
     # A macro of another package wrote it there, with the file of that package.
-    @test R.extension_of(method("kwcall(::NamedTuple, ::typeof(PkgMakieExt.plot), ::Vararg{Any})", "/d/Makie/src/recipes.jl",
+    @test R.extension_of(method(:(Tuple{typeof(Core.kwcall), NamedTuple, typeof(PkgMakieExt.plot), Vararg{Any}}), "/d/Makie/src/recipes.jl",
         [Q(:PkgMakieExt, :plot)]), names) == "PkgMakieExt"
     # A type of another package whose name ends as the extension's is none of it.
-    @test R.extension_of(method("f(::OtherPkgMakieExt.T)", "/p/src/Pkg.jl", [Q(:Pkg, :f)]), names) === nothing
+    @test R.extension_of(method(:(Tuple{typeof(Pkg.f), OtherPkgMakieExt.T}), "/p/src/Pkg.jl", [Q(:Pkg, :f)]), names) === nothing
     # Or by its module: a method whose signature names functions of others alone.
-    scalar_rule = R.RecordedMethod("ChainRulesCore.derivatives_given_output(::Any, ::typeof(Pkg.f), ::Number)", "digest",
+    scalar_rule = R.RecordedMethod(:(Tuple{typeof(ChainRulesCore.derivatives_given_output), Any, typeof(Pkg.f), Number}), "digest",
         "/d/ChainRulesCore/src/rule_definition_tools.jl", 1, (:PkgRandomExt,), [Q(:Pkg, :f)])
     @test R.extension_of(scalar_rule, names) == "PkgRandomExt"
 end

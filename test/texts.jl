@@ -49,60 +49,66 @@ end
     @test !isempty(R.method_digest(NAMES, only(methods(sum_of_fields))))
 end
 
-@testitem "the text of a type qualifies every name, also of a function in it" setup=[Package] begin
+@testitem "the expression of a type qualifies every name, and names a type by the name of its type" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
-    @test R.type_text(names, Dict{Int,String}) == "Base.Dict{Core.Int64, Core.String}"
-    # `show` with `:module => nothing` throws for a function in a type.
-    @test R.type_text(names, Val{sin}) == "Base.Val{Base.sin}"
+    @test R.type_expr(names, Dict{Int,String}) == :(Base.Dict{Core.Int64, Core.String})
+    @test R.type_expr(names, Val{sin}) == :(Base.Val{Base.sin})
+    # The type of a function is not `typeof` of a name: a name may hold another value.
+    @test R.type_expr(names, Tuple{typeof(sin), Int}) == :(Tuple{Base.var"#sin", Core.Int64})
+    # `show` writes `Int32(1)` as `1`, which is another value.
+    @test R.type_expr(names, Val{Int32(1)}) == :(Base.Val{Core.Int32(1)})
+    # A type variable is named after how deep its `where` is.
+    @test R.type_expr(names, Vector{<:Real}) == :(Core.Array{var"#v1", 1} where var"#v1" <: Core.Real)
+    # A type is shown to a person as `show` writes it, every name qualified but those of `Core`.
+    @test R.shown_type(Tuple{typeof(sin), Vector{Int}}) == "Tuple{typeof(Base.sin), Base.Vector{Int64}}"
 end
 
-@testitem "a type reads back from its text as itself" setup=[Package] begin
+@testitem "a type reads back from its expression as itself" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
     reader = R.TypeReader(names)
     for T in Any[Val{Int32(1)}, Val{Float16(1.5)}, Val{:a}, Val{'c'}, Val{(1, :b)}, Val{0x03}, Val{nothing}, Val{sin},
                  Vector{<:Real}, Union{}, Tuple{}, Type{Tuple{}}, Tuple{Vararg{Int}}, Tuple{Vararg{Int,N}} where N,
                  Tuple{typeof(R.read_trace), String}, Tuple{Type{R.Item}, Vararg{Any}}, Type{<:AbstractVector{<:Real}},
                  Dict{K,V} where {K<:Integer,V}, Array{T,N} where N where T>:Int, Union{Int, Val{T}} where T,
-                 Core.TypeEgal{Int}, Val{NaN}, Val{()}]
-        @test R.read_type(reader, R.type_text(names, T)) == T
+                 Core.TypeEgal{Int}, Val{NaN}, Val{()}, Val{R}, Val{R.SCOPE_SOME}]
+        @test R.read_type(reader, R.type_expr(names, T)) == T
     end
-    # `show` writes `Int32(1)` as `1`, which is another value.
-    @test R.type_text(names, Val{Int32(1)}) == "Base.Val{Core.Int32(1)}"
-    # A value that is written by its `show` is read back as any value.
-    @test Val{1//2} <: R.read_type(reader, R.type_text(names, Val{1//2})) != Val{1//2}
+    # A value that has no expression is unwritten, and read back as any value.
+    @test R.type_expr(names, Val{1//2}).args[2].head === R.UNWRITTEN
+    @test Val{1//2} <: R.read_type(reader, R.type_expr(names, Val{1//2})) != Val{1//2}
     # A name that does not exist here is any type.
-    @test R.read_type(reader, "Base.Val{Main.NoSuchType}") == (Val{T} where T)
+    @test R.read_type(reader, :(Base.Val{Main.NoSuchType})) == (Val{T} where T)
     # A type is built, never evaluated.
-    @test R.read_type(reader, "Base.Val{error(\"evaluated\")}") == (Val{T} where T)
+    @test R.read_type(reader, :(Base.Val{error("evaluated")})) == (Val{T} where T)
 end
 
 @testitem "a type with a part that cannot be read reads back as a type above it" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
     reader = R.TypeReader(names)
-    # `Memory` names its address space by a value that `show` writes.
-    @test occursin("AddrSpace", R.type_text(names, Memory{Int}))
+    # `Memory` names its address space by a value that has no expression.
+    @test occursin(string(R.UNWRITTEN), R.type_text(names, Memory{Int}))
     for T in Any[Memory{Int}, Type{S} where S<:Memory, Tuple{Type{S} where S<:Memory, UndefInitializer, Int},
                  Vector{Val{1//2}}, Array{T,1} where T>:Val{1//2}, Tuple{Vararg{Val{1//2}}}, Type{Val{1//2}},
                  Union{Int, Val{1//2}}, Ref{<:Val{1//2}}]
-        read = R.read_type(reader, R.type_text(names, T))
+        read = R.read_type(reader, R.type_expr(names, T))
         @test read !== nothing && T <: read
     end
     # The parts that could be read still tell types apart: a constructor of
     # `Memory` is not one of `Vector`.
-    memory = R.read_type(reader, R.type_text(names, Type{S} where S<:Memory))
+    memory = R.read_type(reader, R.type_expr(names, Type{S} where S<:Memory))
     @test typeintersect(memory, Type{Vector{Int}}) === Union{}
-    @test R.read_type(reader, R.type_text(names, Vector{Val{1//2}})) != (Vector{T} where T)
+    @test R.read_type(reader, R.type_expr(names, Vector{Val{1//2}})) != (Vector{T} where T)
     # A part that cannot be read is `Any` in a tuple.  `Core.TypeEgal{X}`,
     # which takes no variable, is read as `Type{X}` above it when a part of
     # `X` cannot be read.
-    @test R.read_type(reader, "Tuple{Base.Val{Main.NoSuchType}, Core.Int64}") == Tuple{Val, Int}
-    @test R.read_type(reader, "Tuple{Core.TypeEgal{Main.NoSuchType}, Core.Int64}") == Tuple{Type, Int}
-    # `typeof` of a name that is no function here does not name the type of a function.
-    @test R.read_type(reader, "Tuple{typeof(Core.Int64), Core.Int64}") == Tuple{Any, Int}
-    egal = R.read_type(reader, "Core.TypeEgal{Core.Array{Main.NoSuchType, 1}}")
+    @test R.read_type(reader, :(Tuple{Base.Val{Main.NoSuchType}, Core.Int64})) == Tuple{Val, Int}
+    @test R.read_type(reader, :(Tuple{Core.TypeEgal{Main.NoSuchType}, Core.Int64})) == Tuple{Type, Int}
+    # A call is read only as a number of a type that a literal does not tell.
+    @test R.read_type(reader, :(Tuple{typeof(Core.Int64), Core.Int64})) == Tuple{Any, Int}
+    egal = R.read_type(reader, :(Core.TypeEgal{Core.Array{Main.NoSuchType, 1}}))
     @test Core.TypeEgal{Vector{Int}} <: egal && Type{Vector{Int}} <: egal
     @test typeintersect(egal, Type{Dict{Int,Int}}) === Union{}
-    @test R.read_type(reader, "Core.TypeEgal{Core.Int64}") === Core.TypeEgal{Int}
+    @test R.read_type(reader, :(Core.TypeEgal{Core.Int64})) === Core.TypeEgal{Int}
 end
 
 @testitem "a value of an immutable type that a macro left in code is in the digest by its fields" setup=[Package] begin

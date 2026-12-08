@@ -25,9 +25,9 @@ end
 
 function change(::Piracy, ctx::Comparison)
     dispatch = changed(ctx, Dispatch())
-    for (key, m) in dispatch.methods.added
+    for (_, m) in dispatch.methods.added
         always_involved(ctx.t, m.sig) ||
-            return RunAll("a method that can be called without a type of the package was added: " * call_text(key))
+            return RunAll("a method that can be called without a type of the package was added: " * call_text(m))
     end
     for id in sort!(collect(dispatch.methods.changed))
         id in dispatch.pending && continue
@@ -37,7 +37,7 @@ function change(::Piracy, ctx::Comparison)
                  !always_involved(ctx.t, only(current).sig)
         piracy || continue
         return RunAll("a method that can be called without a type of the package changed or is gone: " *
-                      call_text(r.key))
+                      call_text(r))
     end
     return nothing
 end

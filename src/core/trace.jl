@@ -4,15 +4,17 @@
 """
     RecordedMethod
 
-A method of the package in the recorded run: its key (the text of its
-signature), the digest of its code, where it is defined, its module
-(`(:Pkg, :Inner)`, `(:PkgExt,)`), the types and functions of the package
-that its signature names (`type_names`), whether it is a method of a
-function or type of the package (`own_callee`), and the name of its
-function (`f`, `@m` of a macro; `NO_NAME` where it is not known).
+A method of the package in the recorded run: its key (`method_key`), its
+signature as a person is shown it (`shown_type`), the digest of its code,
+where it is defined, its module (`(:Pkg, :Inner)`, `(:PkgExt,)`), the types
+and functions of the package that its signature names (`type_names`),
+whether it is a method of a function or type of the package
+(`own_callee`), and the name of its function (`f`, `@m` of a macro;
+`NO_NAME` where it is not known).
 """
 struct RecordedMethod
-    key::String
+    key::Expr
+    shown::String
     digest::String
     file::String
     line::Int
@@ -22,9 +24,10 @@ struct RecordedMethod
     name::Symbol
 end
 
-RecordedMethod(key::String, digest::String, file::String, line::Int, mod::ModulePath=(),
-               signature_names::Vector{QualifiedName}=QualifiedName[], own_callee::Bool=false) =
-    RecordedMethod(key, digest, file, line, mod, signature_names, own_callee, NO_NAME)
+# A method as it is shown by its key.
+RecordedMethod(key::Expr, digest::String, file::String, line::Int, mod::ModulePath=(),
+               signature_names::Vector{QualifiedName}=QualifiedName[], own_callee::Bool=false, name::Symbol=NO_NAME) =
+    RecordedMethod(key, string(key), digest, file, line, mod, signature_names, own_callee, name)
 
 method_location(m::RecordedMethod) = Location((m.file, m.line))
 

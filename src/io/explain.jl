@@ -1,8 +1,8 @@
 # What a recording holds and what a selection found, written for a person to
 # read: `show` of a `Trace`, and `explain`, which a selection writes when
 # `ENV_EXPLAIN` asks for it.  A method and a call signature are written as
-# calls (`call_text`), and paths relative to the directory that holds every
-# recorded file.
+# calls (`call_text`) from how a person is shown them (`shown_type`), and
+# paths relative to the directory that holds every recorded file.
 
 # ---------------------------------------------------------------------- calls
 
@@ -32,33 +32,33 @@ function callee_expr(@nospecialize(p))
 end
 
 """
-    SignatureCall(key)
+    SignatureCall(shown)
 
-The text of a signature as a call, and what it calls, as code:
-`Shapes.area(::Shapes.Circle)` and `:(Shapes.area)` for
-`Tuple{typeof(Shapes.area), Shapes.Circle}`, `Shapes.Circle(::Float64)` and
-`:(Shapes.Circle)` for the constructor `Tuple{Type{Shapes.Circle},
-Core.Float64}`.  `key` itself, calling nothing, when it is not the text of
-a tuple type.
+A signature as a call, from how a person is shown it (`shown_type`), and
+what it calls, as code: `Shapes.area(::Shapes.Circle)` and `:(Shapes.area)`
+for `Tuple{typeof(Shapes.area), Shapes.Circle}`, `Shapes.Circle(::Float64)`
+and `:(Shapes.Circle)` for the constructor `Tuple{Type{Shapes.Circle},
+Core.Float64}`.  `shown` itself, calling nothing, when it is not the text
+of a tuple type.
 """
 struct SignatureCall
     text::String
     callee::Any
 end
 
-function SignatureCall(key::AbstractString)
+function SignatureCall(shown::AbstractString)
     ex = try
-        Meta.parse(key)
+        Meta.parse(shown)
     catch err
         rethrow_interrupt(err)
-        return SignatureCall(key, nothing)
+        return SignatureCall(shown, nothing)
     end
     variables = Any[]
     while Meta.isexpr(ex, :where)
         append!(variables, ex.args[2:end])
         ex = ex.args[1]
     end
-    (Meta.isexpr(ex, :curly) && ex.args[1] === :Tuple && length(ex.args) >= 2) || return SignatureCall(key, nothing)
+    (Meta.isexpr(ex, :curly) && ex.args[1] === :Tuple && length(ex.args) >= 2) || return SignatureCall(shown, nothing)
     callee = callee_expr(ex.args[2])
     call = Expr(:call, callee, Any[Expr(:(::), without_core(p)) for p in ex.args[3:end]]...)
     isempty(variables) || (call = Expr(:where, call, Any[without_core(v) for v in variables]...))
@@ -66,11 +66,14 @@ function SignatureCall(key::AbstractString)
 end
 
 """
-    call_text(key) -> String
+    call_text(x) -> String
 
-The text of a signature as a call (`SignatureCall`).
+The signature of `x` as a call (`SignatureCall`): of a method, a recorded
+method or call signature, or a signature as a person is shown it.
 """
-call_text(key::AbstractString) = SignatureCall(key).text
+call_text(shown::AbstractString) = SignatureCall(shown).text
+call_text(m::Method) = call_text(shown_type(m.sig))
+call_text(r::Union{RecordedMethod,RecordedSignature}) = call_text(r.shown)
 
 # --------------------------------------------------------------------- layout
 
@@ -112,8 +115,8 @@ struct Layout
 end
 
 function Layout(trace::Trace)
-    methods = SignatureCall[SignatureCall(m.key) for m in trace.methods]
-    signatures = SignatureCall[SignatureCall(s.text) for s in trace.signatures]
+    methods = SignatureCall[SignatureCall(m.shown) for m in trace.methods]
+    signatures = SignatureCall[SignatureCall(s.shown) for s in trace.signatures]
     callees = Set{Any}(c.callee for c in methods if c.callee !== nothing)
     own_calls = BitVector([c.callee !== nothing && c.callee in callees for c in signatures])
     texts = String[c.text for c in methods]

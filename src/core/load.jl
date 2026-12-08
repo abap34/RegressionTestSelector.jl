@@ -12,7 +12,7 @@ resolved, and the abstract lookups that inference made for it
 (`note_lookup!`).
 """
 struct LoadedCode
-    methods::Vector{String}
+    methods::Vector{Expr}
     signatures::Vector{RecordedSignature}
     lookups::Vector{RecordedSignature}
 end
@@ -63,16 +63,16 @@ What the code of `uses`, the closure of `load_roots`, may have run, named
 by `names`.
 """
 function loaded_code(t::Target, names::Names, uses::Uses)
-    methods = sort!([method_key(names, m) for m in keys(uses.methods) if own_method(t, m)])
-    signatures = unique!(s -> s.text, [RecordedSignature(names, sig) for sig in uses.signatures])
-    lookups = unique!(s -> s.text, [RecordedSignature(names, sig) for sig in uses.lookups])
+    methods = Expr[method_key(names, m) for m in keys(uses.methods) if own_method(t, m)]
+    signatures = unique!(s -> s.signature, [RecordedSignature(names, sig) for sig in uses.signatures])
+    lookups = unique!(s -> s.signature, [RecordedSignature(names, sig) for sig in uses.lookups])
     return LoadedCode(methods, signatures, lookups)
 end
 
 # What either of `a` and `b` may have run.
 combined(a::LoadedCode, b::LoadedCode) =
-    LoadedCode(sort!(unique!([a.methods; b.methods])), unique!(s -> s.text, [a.signatures; b.signatures]),
-        unique!(s -> s.text, [a.lookups; b.lookups]))
+    LoadedCode(unique!([a.methods; b.methods]), unique!(s -> s.signature, [a.signatures; b.signatures]),
+        unique!(s -> s.signature, [a.lookups; b.lookups]))
 
 """
     dependents(t) -> Vector{String}

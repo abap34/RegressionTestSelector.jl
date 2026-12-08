@@ -28,8 +28,8 @@ The trace of each test item of the recording `trace`, by name.
 function item_traces(trace::RTS.Trace)
     out = Dict{String,ItemTrace}()
     for (k, r) in enumerate(trace.items)
-        methods = Dict(trace.methods[i].key => trace.methods[i].digest for i in r.methods)
-        signatures = Set(trace.signatures[i].text for i in r.signatures)
+        methods = Dict(string(trace.methods[i].key) => trace.methods[i].digest for i in r.methods)
+        signatures = Set(string(trace.signatures[i].signature) for i in r.signatures)
         queries = Set(RTS.query_text(q) for q in RTS.item_queries(trace, k))
         out[r.name] = ItemTrace(RTS.passed(r.outcome), methods, signatures, RTS.item_code(trace, r), queries)
     end

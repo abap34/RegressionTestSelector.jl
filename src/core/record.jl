@@ -127,31 +127,32 @@ end
 """
     SignatureTable(names)
 
-Recorded call signatures (`RecordedSignature`), each once by its text, as
-`names` names them; with the types already named, by identity.
+Recorded call signatures (`RecordedSignature`), each once by its expression
+(`signature_expr`), as `names` names them; with the types already named, by
+identity.
 """
 struct SignatureTable
     names::Names
     signatures::Vector{RecordedSignature}
-    id_of_text::Dict{String,Int}
+    id_of_signature::Dict{Expr,Int}
     id_of_type::IdDict{Any,Int}
 end
 
-SignatureTable(names::Names) = SignatureTable(names, RecordedSignature[], Dict{String,Int}(), IdDict{Any,Int}())
+SignatureTable(names::Names) = SignatureTable(names, RecordedSignature[], Dict{Expr,Int}(), IdDict{Any,Int}())
 
 # The index of the recorded signature `s` in the table, which it joins if no
-# signature of its text is there.
-function text_id!(table::SignatureTable, s::RecordedSignature)
-    get!(table.id_of_text, s.text) do
+# signature of its expression is there.
+function signature_id!(table::SignatureTable, s::RecordedSignature)
+    get!(table.id_of_signature, s.signature) do
         push!(table.signatures, s)
         length(table.signatures)
     end
 end
 
 # The index of the signature `sig` in the table: each type is named once,
-# and two types with the same text are one signature.
+# and two types with the same expression are one signature.
 type_id!(table::SignatureTable, @nospecialize(sig)) =
-    memo!(sig -> text_id!(table, RecordedSignature(table.names, sig)), table.id_of_type, sig)
+    memo!(sig -> signature_id!(table, RecordedSignature(table.names, sig)), table.id_of_type, sig)
 
 # The indices of the signatures `sigs`, sorted, each once.
 type_ids!(table::SignatureTable, sigs) = sort!(unique!(Int[type_id!(table, sig) for sig in sigs]))
@@ -204,7 +205,7 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     methods = own_methods(t)
     id = IdDict{Method,Int}(m => i for (i, m) in enumerate(methods))
     recorded = timed!(timing, "digesting the methods") do
-        RecordedMethod[RecordedMethod(method_key(names, m), get(() -> method_digest(names, m), b.digests, m),
+        RecordedMethod[RecordedMethod(method_key(names, m), shown_type(m.sig), get(() -> method_digest(names, m), b.digests, m),
                            String(m.file), m.line, fullname(m.module), type_names(t, m.sig), own_callee(t, m.sig), m.name)
                        for m in methods]
     end
@@ -234,7 +235,7 @@ function recorded_trace(r::Recorder, items::Vector{Item}, outcomes::Vector{Outco
     end
     id_of_key = Dict(m.key => i for (i, m) in enumerate(recorded))
     loaded_methods = sort!(Int[id_of_key[key] for key in loaded.methods if haskey(id_of_key, key)])
-    loaded_calls = sort!(unique!(Int[text_id!(table, s) for s in loaded.signatures]))
+    loaded_calls = sort!(unique!(Int[signature_id!(table, s) for s in loaded.signatures]))
     run = RecordedRun(t, b.before, b.assume, b.definitions, b.bindings, methods, items, uses, loaded_methods, loaded_calls,
         loaded.lookups, names)
     records = timed!(() -> Any[record(h, run) for h in HANDLERS], timing, "keeping what the handlers need")

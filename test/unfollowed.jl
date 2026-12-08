@@ -107,7 +107,7 @@ end
         pkg = case_package(dir, "f(x) = 1", "using ExtraPkg\n    @test CasePkg.f(ExtraPkg.Tag{ExtraPkg.red}()) == 1")
         extra = auxiliary_package(dir, "@enum Color red blue\nstruct Tag{C} end")
         @test record!(pkg; extra=[extra]).ok
-        @test any(s -> occursin("Tag{ExtraPkg.red}", s.text), recording(pkg).signatures)
+        @test any(s -> occursin("Tag{ExtraPkg.red}", s.shown), recording(pkg).signatures)
     end
 end
 

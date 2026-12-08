@@ -107,7 +107,7 @@ function change(::LoadTime, ctx::Comparison)
     for id in loaded.methods
         (id in methods.changed || id in definitions.touched.methods) || continue
         return RunAll("a method that may have run when the package loaded changed or reads a changed type: " *
-                      call_text(trace.methods[id].key))
+                      call_text(trace.methods[id]))
     end
     package_changed = !(isempty(methods.changed) && isempty(methods.added) && isempty(definitions.types) &&
                         isempty(definitions.constants))
@@ -119,13 +119,13 @@ function change(::LoadTime, ctx::Comparison)
     for id in loaded.calls
         id in dispatch.reached || continue
         return RunAll("a method was added that may take a call made when the package loaded: " *
-                      call_text(trace.signatures[id].text))
+                      call_text(trace.signatures[id]))
     end
     lookups = recorded(trace, Dispatch())
     for id in lookups.loaded
         id in dispatch.matched || continue
         return RunAll("a method was added that may match a lookup that inference made for code that ran when the " *
-                      "package loaded: " * call_text(lookups.lookups[id].text))
+                      "package loaded: " * call_text(lookups.lookups[id]))
     end
     package_changed || return nothing
     extensions = extensions_with_load_code(ctx.t, ctx.now)

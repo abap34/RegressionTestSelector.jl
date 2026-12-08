@@ -1,10 +1,10 @@
 # The file of a recording (`TRACE_FILE`): a stream of `Serialization` that
 # holds, in order, the version of the recording, what it assumed, the count
-# of its test items, and the recording (`Trace`).  A job reads the first
-# three without the rest, also of a recording of another version, whose
-# `Trace` this one may not read.
+# of its test items, and the recording (`Trace`).  A job reads what comes
+# before the recording without it; of a recording of another version, whose
+# parts this one may not read, only the version.
 
-const TRACE_VERSION = "18"
+const TRACE_VERSION = "19"
 
 # How a stream of `Serialization` begins (`Serialization.writeheader`): its
 # tag, the format of this Julia, and the order of its bytes.  A file that
