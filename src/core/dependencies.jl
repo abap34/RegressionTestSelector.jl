@@ -15,9 +15,6 @@ the environment of the tests has it (`Base.locate_package`).
 """
 @enum LoadedBy LOADED_BY_TESTS LOADED_BY_ITEMS
 
-# How a recording writes each.
-const LOADED_BY_VALUES = Dict(LOADED_BY_TESTS => "tests", LOADED_BY_ITEMS => "items")
-
 # The version of a package that has none, and the code of a package whose
 # directory is not found (`Main`, `Base`, `Core`).
 const NO_VERSION = "-"

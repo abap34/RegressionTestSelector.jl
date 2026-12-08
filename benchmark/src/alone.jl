@@ -90,7 +90,7 @@ its trace; the recording and the log are named by `label`.
 function record_alone(runs::AloneRuns, item::String, label::String, logs::AbstractString, limits::Limits,
                       assume::Tuple{Vararg{RTS.Assumption}})
     k = length(readdir(runs.dir)) + 1
-    path = joinpath(runs.dir, "$label-$k.tsv")
+    path = joinpath(runs.dir, "$label-$k.jls")
     r = record(runs.pkg, path, joinpath(logs, "alone-$label-$k.log"), limits, assume; env=(ALONE_ITEM => item,))
     r.path === nothing && return nothing
     return get(item_traces(RTS.read_trace(path)), item, nothing)

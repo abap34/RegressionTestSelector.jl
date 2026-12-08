@@ -162,7 +162,7 @@ end
 @testitem "a copy of a package loads this checkout of the selector" setup=[Bench] begin
     dir = package_with("Project.toml" => "name = \"P\"\n\n[sources]\nRegressionTestSelector = {path = \"../..\"}\n",
         "test/Project.toml" => "[sources]\nRegressionTestSelector = {path = \"..\"}\n", "src/P.jl" => "module P\nend\n",
-        ".rts/trace.tsv" => "", "Manifest.toml" => "")
+        joinpath(B.RTS.RECORDING_DIR, B.RTS.TRACE_FILE) => "", "Manifest.toml" => "")
     dest = joinpath(mktempdir(), "copy")
     B.copy_package(dir, dest)
     for project in ("Project.toml", joinpath("test", "Project.toml"))

@@ -139,17 +139,6 @@ function reason(::Reflection, c::ReflectionChanges, trace::Trace, k::Int)
     return nothing
 end
 
-# ------------------------------------------------------------------- the rows
+# ------------------------------------------------------------------ no run
 
-const REFLECTION_TAG = "Q"
-
-handler_tag(::Reflection) = REFLECTION_TAG
-
-rows(::Reflection, queries::Vector{Vector{Query}}) =
-    [[string(k), list_field(query_strings(qs))] for (k, qs) in enumerate(queries) if !isempty(qs)]
-
-function from_rows(::Reflection, rows::Vector{Vector{String}}, trace)
-    queries = [Query[] for _ in trace.items]
-    foreach(f -> queries[parse(Int, f[1])] = read_queries(read_list_field(f[2])), rows)
-    return queries
-end
+unrecorded(::Reflection, trace) = [Query[] for _ in trace.items]

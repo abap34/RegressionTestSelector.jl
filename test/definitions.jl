@@ -55,7 +55,7 @@ end
 
 @testitem "a qualified name is its module's path and its name" setup=[Package] begin
     @test R.QualifiedName(R.Trace) == Q(:RegressionTestSelector, :Trace)
-    @test R.QualifiedName(GlobalRef(R.Tag, :ITEM)) == Q(:RegressionTestSelector, :Tag, :ITEM)
+    @test R.QualifiedName(GlobalRef(Base.Iterators, :zip)) == Q(:Base, :Iterators, :zip)
     @test R.name_text(Q(:Main, Symbol("@testitem x"), :S)) == "Main.@testitem x.S"
     @test R.sorted_names([Q(:P, :b), Q(:P, :Inner, :a), Q(:P, :a)]) == [Q(:P, :a), Q(:P, :b), Q(:P, :Inner, :a)]
 end

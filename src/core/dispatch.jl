@@ -229,33 +229,6 @@ taken_over(c::DispatchChanges, signatures::Vector{RecordedSignature}, reached::S
 listed_rows(lead::String, texts::Vector{String}) =
     ShownRow[row(string(j == 1 ? lead : repeat(' ', length(lead)), call_text(text))) for (j, text) in enumerate(texts)]
 
-# ------------------------------------------------------------------- the rows
+# ------------------------------------------------------------------ no run
 
-const DISPATCH_TAG = "P"
-const LOOKUP_ROW = "lookup"
-const ITEM_LOOKUPS_ROW = "item"
-const LOADED_LOOKUPS_ROW = "loaded"
-const EXTENDED_ROW = "extended"
-
-handler_tag(::Dispatch) = DISPATCH_TAG
-
-function rows(::Dispatch, d::DispatchRecord)
-    out = Vector{String}[[LOOKUP_ROW, string.(signature_fields(s))...] for s in d.lookups]
-    for (k, lookups) in enumerate(d.items)
-        isempty(lookups) || push!(out, [ITEM_LOOKUPS_ROW, string(k), ids(lookups)])
-    end
-    push!(out, [LOADED_LOOKUPS_ROW, ids(d.loaded)])
-    push!(out, [EXTENDED_ROW, list_field(d.extended)])
-    return out
-end
-
-function from_rows(::Dispatch, rows::Vector{Vector{String}}, trace)
-    d = DispatchRecord(RecordedSignature[], [Int[] for _ in trace.items], Int[], String[])
-    for f in rows
-        f[1] == LOOKUP_ROW && push!(d.lookups, read_signature(f[2:end]))
-        f[1] == ITEM_LOOKUPS_ROW && (d.items[parse(Int, f[2])] = read_ids(f[3]))
-        f[1] == LOADED_LOOKUPS_ROW && append!(d.loaded, read_ids(f[2]))
-        f[1] == EXTENDED_ROW && append!(d.extended, read_list_field(f[2]))
-    end
-    return d
-end
+unrecorded(::Dispatch, trace) = DispatchRecord(RecordedSignature[], [Int[] for _ in trace.items], Int[], String[])

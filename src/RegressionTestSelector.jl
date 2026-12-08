@@ -24,6 +24,7 @@ module RegressionTestSelector
 
 using Random: Random
 using SHA: sha256
+using Serialization: Serialization, Serializer, deserialize, serialize
 using Test
 
 export @noskip, @testitem, @testsnippet

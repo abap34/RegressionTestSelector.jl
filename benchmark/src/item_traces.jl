@@ -20,8 +20,6 @@ struct ItemTrace
     queries::Set{String}
 end
 
-query_text(q::RTS.Query) = join(RTS.query_strings([q]), ' ')
-
 """
     item_traces(trace) -> Dict{String,ItemTrace}
 
@@ -32,7 +30,7 @@ function item_traces(trace::RTS.Trace)
     for (k, r) in enumerate(trace.items)
         methods = Dict(trace.methods[i].key => trace.methods[i].digest for i in r.methods)
         signatures = Set(trace.signatures[i].text for i in r.signatures)
-        queries = Set(query_text(q) for q in RTS.item_queries(trace, k))
+        queries = Set(RTS.query_text(q) for q in RTS.item_queries(trace, k))
         out[r.name] = ItemTrace(RTS.passed(r.outcome), methods, signatures, RTS.item_code(trace, r), queries)
     end
     return out

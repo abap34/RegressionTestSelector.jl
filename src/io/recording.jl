@@ -7,13 +7,17 @@
 # recording was made (`FILES_FILE`, see `write_digests`), which the command
 # line of a job writes.
 const RECORDING_DIR = ".rts"
-const TRACE_FILE = "trace.tsv"
+const TRACE_FILE = "trace.jls"
 const REPORT_FILE = "report.tsv"
 const FLOWS_FILE = "flows.tsv"
 const FILES_FILE = "files.tsv"
 
 # The file `name` of `RECORDING_DIR` of the package in the directory `pkgdir`.
 recording_file(pkgdir::AbstractString, name::AbstractString) = joinpath(pkgdir, RECORDING_DIR, name)
+
+# A string as a field of a line of the files separated by tabs, and back.
+field(s::AbstractString) = replace(s, '\\' => "\\\\", '\t' => "\\t", '\n' => "\\n")
+unfield(s::AbstractString) = replace(s, "\\n" => '\n', "\\t" => '\t', "\\\\" => '\\')
 
 # ---------------------------------------------------------------------- report
 

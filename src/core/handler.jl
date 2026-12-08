@@ -10,8 +10,7 @@
     Handler
 
 A kind of dependency of the test items.  A handler keeps what it needs of
-the recorded run (`record`, written and read back as rows: `rows`,
-`from_rows`), says what changed since the recording (`change`: nothing, a
+the recorded run (`record`, which the recording holds as it is), says what changed since the recording (`change`: nothing, a
 change of its own, or `RunAll`), why a recorded test item runs for that
 change (`reason`), and what a person is shown of it (`shown`, `notes`,
 `item_rows`).  What a handler keeps of a test item, a method or a call
@@ -52,27 +51,12 @@ keeps nothing.
 record_type(::Handler) = Nothing
 
 """
-    handler_tag(h) -> Union{Nothing,String}
+    unrecorded(h, trace) -> record_type(h)
 
-How the records of `h` begin in the file of a recording; nothing for a
-handler that keeps nothing in it.
-"""
-handler_tag(::Handler) = nothing
-
-"""
-    rows(h, kept) -> Vector{Vector{String}}
-
-What `h` kept (`record`) as rows of fields, which `from_rows` reads back.
-"""
-rows(::Handler, ::Nothing) = Vector{String}[]
-
-"""
-    from_rows(h, rows, trace) -> Any
-
-What `h` kept, read back from its rows (`rows`), in the recording `trace`
+What `h` keeps of a run in which nothing ran, in the recording `trace`
 whose test items, methods and call signatures it is by index.
 """
-from_rows(::Handler, ::Vector{Vector{String}}, _) = nothing
+unrecorded(::Handler, _) = nothing
 
 # ------------------------------------------------------------------ selection
 

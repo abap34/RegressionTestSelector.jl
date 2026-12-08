@@ -130,14 +130,14 @@ end
 
 A recording of these parts, in which each handler in `records` (`handler =>
 kept`) kept what it is paired with, and every other kept what it keeps of no
-run (`from_rows` of no rows).
+run (`unrecorded`).
 """
 function Trace(; assume=(), methods=RecordedMethod[], signatures=RecordedSignature[], snippets=Dict{Symbol,String}(),
                items=RecordedItem[], extensions=Pair{String,String}[], timing=Pair{String,Float64}[], records=())
     trace = Trace(assume, methods, signatures, snippets, items, extensions, timing, Any[])
     given = Dict{Handler,Any}(records)
     for h in HANDLERS
-        push!(trace.records, haskey(given, h) ? given[h] : from_rows(h, Vector{String}[], trace))
+        push!(trace.records, haskey(given, h) ? given[h] : unrecorded(h, trace))
     end
     return trace
 end

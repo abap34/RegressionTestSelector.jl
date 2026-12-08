@@ -139,15 +139,6 @@ function item_rows(::Exports, c::ExportChanges, trace::Trace, k::Int)
     return isempty(found) ? ShownRow[] : [row(string("finds ", join(name_text.(found), ", ")), "through `using`, whose export changed")]
 end
 
-# ------------------------------------------------------------------- the rows
+# ------------------------------------------------------------------ no run
 
-const EXPORTS_TAG = "U"
-
-handler_tag(::Exports) = EXPORTS_TAG
-
-rows(::Exports, public::Vector{PublicName}) =
-    Vector{String}[[path_field(p.mod), field(String(p.name)), string(p.exported), meaning_fields(p.meaning)...] for p in public]
-
-from_rows(::Exports, rows::Vector{Vector{String}}, _) =
-    PublicName[PublicName(read_path_field(f[1]), Symbol(unfield(f[2])), parse(Bool, f[3]), read_meaning(f[4], f[5]))
-               for f in rows]
+unrecorded(::Exports, _) = PublicName[]

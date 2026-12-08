@@ -143,24 +143,6 @@ function reason(::LoadTime, c::LoadChanges, trace::Trace, k::Int)
     return nothing
 end
 
-# ------------------------------------------------------------------- the rows
+# ------------------------------------------------------------------ no run
 
-const LOAD_TAG = "L"
-const LOADED_METHODS_ROW = "methods"
-const LOADED_CALLS_ROW = "calls"
-const DEPENDENTS_ROW = "dependents"
-
-handler_tag(::LoadTime) = LOAD_TAG
-
-rows(::LoadTime, l::LoadRecord) =
-    [[LOADED_METHODS_ROW, ids(l.methods)], [LOADED_CALLS_ROW, ids(l.calls)], [DEPENDENTS_ROW, list_field(l.dependents)]]
-
-function from_rows(::LoadTime, rows::Vector{Vector{String}}, _)
-    l = LoadRecord(Int[], Int[], String[])
-    for f in rows
-        f[1] == LOADED_METHODS_ROW && append!(l.methods, read_ids(f[2]))
-        f[1] == LOADED_CALLS_ROW && append!(l.calls, read_ids(f[2]))
-        f[1] == DEPENDENTS_ROW && append!(l.dependents, read_list_field(f[2]))
-    end
-    return l
-end
+unrecorded(::LoadTime, _) = LoadRecord(Int[], Int[], String[])

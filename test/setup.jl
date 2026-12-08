@@ -5,6 +5,19 @@
     Q(parts::Symbol...) = R.QualifiedName(parts[1:(end - 1)], parts[end])
 end
 
+@testsnippet Recordings begin
+    # A file at `path` that begins as a recording does, with the header of
+    # `Serialization`, and holds `values`, the first its version.
+    function serialized_file(path, values...)
+        open(path, "w") do io
+            s = R.Serializer(io)
+            R.Serialization.writeheader(s)
+            foreach(v -> R.serialize(s, v), values)
+        end
+        return path
+    end
+end
+
 @testsnippet Quiet begin
     # A test set that keeps what the test sets inside it found and reports
     # none of it to the test set around it: for a test item whose tests are

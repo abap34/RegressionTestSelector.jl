@@ -183,7 +183,7 @@ const ENV_JULIA_LOAD_PATH = "JULIA_LOAD_PATH"
 # Where the other process finds its environment, and writes what ran
 # (`write_loaded`), in a directory of its own.
 const LOADED_ENVIRONMENT_DIR = "env"
-const LOADED_FILE = "loaded.tsv"
+const LOADED_FILE = "loaded.jls"
 
 has_workloads(t::Target) = PRECOMPILE_TOOLS in t.dependencies
 

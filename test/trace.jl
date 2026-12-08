@@ -1,24 +1,8 @@
-@testitem "fields and lists keep tabs, newlines, spaces and backslashes" setup=[Package] begin
+@testitem "a field keeps tabs, newlines and backslashes" setup=[Package] begin
     for s in ("plain", "a\tb", "a\nb", "a\\b", "a\\nb", "a\\\tb", "\\", "\\\\n", "a b", "", "≊ var\"x\"")
         @test R.unfield(R.field(s)) == s
         @test !occursin('\t', R.field(s)) && !occursin('\n', R.field(s))
     end
-    for v in (String[], ["a"], ["a b", "c\\s", "\\", "x\\sy"], ["Tuple{typeof(f), Int64}", "Main.var\"@testitem a b\".S"])
-        @test R.read_list(R.list(v)) == v
-        @test R.read_list(R.unfield(R.field(R.list(v)))) == v
-    end
-    @test R.read_ids(R.ids([3, 1, 2])) == [3, 1, 2]
-    @test R.read_ids(R.ids(Int[])) == Int[]
-    # Qualified names, whose parts may hold spaces and backslashes.
-    item_module = Symbol("@testitem a b")
-    for q in (Q(:P, :T), Q(:x), R.QualifiedName((:Main, item_module), :S), Q(:P, Symbol("a\\sb")))
-        @test R.read_name_list(R.name_list(q)) == q
-    end
-    names = [Q(:P, :Inner, :T), R.QualifiedName((:Main, item_module), Symbol("x y"))]
-    @test R.read_names_field(R.names_field(names)) == names
-    @test isempty(R.read_names_field(R.names_field(R.QualifiedName[])))
-    @test R.read_path_field(R.path_field((:Main, item_module))) == (:Main, item_module)
-    @test R.read_path_field(R.path_field(())) == ()
 end
 
 @testitem "a recording reads back as it was written" setup=[Package] begin
@@ -63,7 +47,7 @@ end
         items, extensions=["PkgExt" => "abc", "Other Ext" => "def"], timing=["preparing" => 0.5, "finishing" => 0.125],
         records=kept)
     mktempdir() do dir
-        path = R.write_trace(joinpath(dir, "trace.tsv"), t)
+        path = R.write_trace(joinpath(dir, "trace.jls"), t)
         @test !isfile(path * ".partial")
         back = R.read_trace(path)
         @test back.assume == (R.ASSUME_WORKLOADS,)
@@ -101,20 +85,27 @@ end
         @test all(h -> R.recorded(back, h) === nothing, (R.ItemState(), R.Macros(), R.Piracy()))
         @test R.trace_version(path) == R.TRACE_VERSION
         @test R.trace_assumptions(path) == (R.ASSUME_WORKLOADS,)
+        @test R.trace_item_count(path) == 2
     end
 end
 
-@testitem "a recording of another version is refused" setup=[Package] begin
+@testitem "a recording of another version is refused" setup=[Package, Recordings] begin
     mktempdir() do dir
-        old = joinpath(dir, "old.tsv")
-        write(old, "V\t1\nJ\tjulia\n")
+        old = serialized_file(joinpath(dir, "old.jls"), "1", (), 0)
         @test R.trace_version(old) == "1"
         @test_throws "not $(R.TRACE_VERSION)" R.read_trace(old)
-        @test R.trace_version(joinpath(dir, "none.tsv")) === nothing
-        write(joinpath(dir, "other.tsv"), "something else\n")
-        @test R.trace_version(joinpath(dir, "other.tsv")) === nothing
-        write(joinpath(dir, "unknown.tsv"), "V\t$(R.TRACE_VERSION)\n?\tx\n")
-        @test_throws "unknown record" R.read_trace(joinpath(dir, "unknown.tsv"))
+        # What it assumed and its test items are not read.
+        @test R.trace_assumptions(old) == () && R.trace_item_count(old) === nothing
+        none = joinpath(dir, "none.jls")
+        @test R.trace_version(none) === nothing && R.trace_item_count(none) === nothing
+        @test_throws "not a recording" R.read_trace(none)
+        # A file of another format: the lines of an older recording.
+        lines = joinpath(dir, "trace.tsv")
+        write(lines, "V\t17\n")
+        @test R.trace_version(lines) === nothing
+        @test_throws "not a recording" R.read_trace(lines)
+        # A stream that does not begin with a version.
+        @test R.trace_version(serialized_file(joinpath(dir, "other.jls"), :other)) === nothing
     end
 end
 
@@ -122,12 +113,4 @@ end
     @test R.item_code(Dict(:A => "a = 1", :B => "b = 2"), [:B, :A], "body") == "b = 2\na = 1\nbody"
     @test R.item_code(Dict(:A => "a = 1"), [:A, :Missing], "body") == "a = 1\n\nbody"
     @test R.item_code(Dict{Symbol,String}(), Symbol[], "body") == "body"
-end
-
-@testitem "the records of the handlers and of the trace have distinct tags" setup=[Package] begin
-    kept = filter(h -> R.record_type(h) !== Nothing, collect(R.HANDLERS))
-    handler_tags = [R.handler_tag(h) for h in kept]
-    trace_tags = [getglobal(R.Tag, n) for n in names(R.Tag; all=true) if getglobal(R.Tag, n) isa String]
-    @test length(trace_tags) == 9
-    @test allunique([handler_tags; trace_tags])
 end

@@ -55,24 +55,9 @@ function changed_binding(trace::Trace, t::Target)
     return nothing
 end
 
-# ------------------------------------------------------------------- the rows
+# ------------------------------------------------------------------ no run
 
-const BINDINGS_TAG = "B"
-
-handler_tag(::Bindings) = BINDINGS_TAG
-
-# What a name means as two fields: the global (`name_list`), or the state of
-# a name that means none (`BindingState`), the other empty; and back.
-meaning_fields(q::QualifiedName) = (field(name_list(q)), "")
-meaning_fields(s::BindingState) = ("", string(Int(s)))
-read_meaning(global_field::AbstractString, state::AbstractString) =
-    isempty(state) ? read_name_list(unfield(global_field)) : BindingState(parse(Int, state))
-
-rows(::Bindings, bindings::Vector{Binding}) =
-    [[path_field(b.mod), field(String(b.name)), meaning_fields(b.owner)...] for b in bindings]
-
-from_rows(::Bindings, rows::Vector{Vector{String}}, _) =
-    Binding[Binding(read_path_field(f[1]), Symbol(unfield(f[2])), read_meaning(f[3], f[4])) for f in rows]
+unrecorded(::Bindings, _) = Binding[]
 
 # -------------------------------------------------------------------- the changes
 

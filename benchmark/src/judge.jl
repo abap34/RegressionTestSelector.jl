@@ -57,10 +57,10 @@ const NOISE = "noise.tsv"           # how the traces differ between recordings w
 const PLANNED = "planned.tsv"       # the changes, in order
 const CHANGES = "changes.tsv"       # one row per judged change
 const ITEMS = "items.tsv"           # one row per test item that a change did not leave as it was
-const TRUTH = "truth.tsv"           # the recording with the change being judged
+const TRUTH = "truth.jls"           # the recording with the change being judged
 const ALONE = "alone"               # the copy of the package that runs one test item alone
 const ALONE_RECORDINGS = "alone-recordings"   # the recordings of one test item alone
-base_recording(k::Int) = "base-$k.tsv"
+base_recording(k::Int) = "base-$k.jls"
 end
 
 tsv_field(x) = RTS.field(string(x))
@@ -268,7 +268,7 @@ function judge(work::AbstractString, pkg::AbstractString, base::Baseline, setup:
         end
         if any(x -> x in KEPT_VERDICTS, values(v))
             mkpath(joinpath(work, WorkFiles.TRUTHS))
-            cp(truth_path, joinpath(work, WorkFiles.TRUTHS, "$id.tsv"); force=true)
+            cp(truth_path, joinpath(work, WorkFiles.TRUTHS, "$id.jls"); force=true)
         end
     end
     chosen_seconds = sum((get(base.item_seconds, name, 0.0) for name in keys(chosen)); init=0.0)

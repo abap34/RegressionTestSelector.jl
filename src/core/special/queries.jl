@@ -55,14 +55,6 @@ const UNREAD_ASKER_TEXT = "code that cannot be read"
 query_text(q::Query) = string(QUERY_CLASS_TEXT[q.class], ": ", q.asker === nothing ? UNREAD_ASKER_TEXT : name_text(q.asker),
     reached_query(q) ? string(" calls ", q.calls) : "")
 
-# A list of questions as the strings of a record (`list`), three by question
-# (the asker as its list, `name_list`; empty where there is none), and back.
-query_strings(qs::Vector{Query}) = String[s for q in qs for s in (string(Int(q.class)),
-    q.asker === nothing ? "" : name_list(q.asker), q.calls === nothing ? "" : String(q.calls))]
-read_queries(v::Vector{String}) =
-    Query[Query(QueryClass(parse(Int, v[i])), isempty(v[i + 1]) ? nothing : read_name_list(v[i + 1]),
-                isempty(v[i + 2]) ? nothing : Symbol(v[i + 2])) for i in 1:3:length(v)]
-
 # The functions of the runtime that answer such questions, which Julia code
 # calls with `ccall`, and the builtins that do, by class.
 const TABLE_QUERY_CALLS = Dict(:jl_matching_methods => SOME_METHODS, :jl_gf_invoke_lookup => SOME_METHODS,

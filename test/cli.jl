@@ -61,7 +61,7 @@ end
     @test CLI.forced_record(job_options("/p"), CLI.GitHubVars()) === nothing
 end
 
-@testitem "why a job records" setup=[Package, Command] begin
+@testitem "why a job records" setup=[Package, Command, Recordings] begin
     mktempdir() do dir
         mkpath(joinpath(dir, R.RECORDING_DIR))
         none = R.IgnoredPaths()
@@ -70,9 +70,9 @@ end
         reason(o, now, ignore=none) = CLI.record_reason(o, now, ignore, no_event)
         o = job_options(dir)
         @test reason(o, files) == "no recording"
-        write(R.recording_file(dir, R.TRACE_FILE), "V\t1\n")
+        serialized_file(R.recording_file(dir, R.TRACE_FILE), "1")
         @test reason(o, files) == "the recording is of version 1, not $(R.TRACE_VERSION)"
-        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\n")
+        R.write_trace(R.recording_file(dir, R.TRACE_FILE), R.Trace())
         @test reason(o, files) == "the recording has no list of files"
         R.write_digests(R.recording_file(dir, R.FILES_FILE), files)
         @test reason(o, files) === nothing
@@ -81,10 +81,10 @@ end
         # A file that is ignored now does not count, also when it was recorded.
         @test reason(o, Dict{String,String}(), R.IgnoredPaths(["*.txt"])) === nothing
         # A recording that assumed what the job does not assume is recorded again.
-        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nA\tworkloads\n")
+        R.write_trace(R.recording_file(dir, R.TRACE_FILE), R.Trace(; assume=(R.ASSUME_WORKLOADS,)))
         @test reason(o, files) == "the recording assumes workloads, which this job does not"
         @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
-        write(R.recording_file(dir, R.TRACE_FILE), "V\t$(R.TRACE_VERSION)\nA\t\n")
+        R.write_trace(R.recording_file(dir, R.TRACE_FILE), R.Trace())
         @test reason(job_options(dir; assume=(R.ASSUME_WORKLOADS,)), files) === nothing
         # A job that must record records whatever it finds.
         @test CLI.record_reason(o, files, none, CLI.GitHubVars(; event=CLI.SCHEDULE_EVENT)) == "a scheduled run records"
@@ -102,18 +102,18 @@ end
         @test CLI.read_report(R.write_report(joinpath(dir, "all.tsv"), all, items, 0.1)) ==
               (scope=R.SCOPE_ALL, reason="another environment: X 1.0", ran=3, items=3)
         @test CLI.read_report(joinpath(dir, "none.tsv")) === nothing
-        trace = joinpath(dir, "trace.tsv")
-        write(trace, "V\t3\nI\ta\nI\tb\nM\tI\n")
+        recorded(name) = R.RecordedItem(name, "t.jl", 1, false, R.Outcome(1, 0, 0, 0, 0.0), Int[], Int[], Int[], Int[],
+            Symbol[], "")
+        trace = R.write_trace(joinpath(dir, "trace.jls"), R.Trace(; items=[recorded("a"), recorded("b")]))
         @test R.trace_item_count(trace) == 2
     end
 end
 
-@testitem "a recording of another version of the selector is warned of" setup=[Package, Command] begin
+@testitem "a recording of another version of the selector is warned of" setup=[Package, Command, Recordings] begin
     mktempdir() do dir
-        trace = joinpath(dir, "trace.tsv")
-        write(trace, "V\t$(R.TRACE_VERSION)\n")
+        trace = R.write_trace(joinpath(dir, "trace.jls"), R.Trace())
         @test CLI.version_warning(trace) === nothing
-        write(trace, "V\t1\n")
+        serialized_file(trace, "1")
         w = CLI.version_warning(trace)
         @test w !== nothing && occursin("recordings are of version 1", w) && occursin("every job will record again", w)
         @test CLI.version_warning(joinpath(dir, "none.tsv")) === nothing

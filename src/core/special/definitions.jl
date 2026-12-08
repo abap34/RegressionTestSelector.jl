@@ -387,46 +387,10 @@ function item_rows(::Definitions, c::DefinitionChanges, trace::Trace, k::Int)
     return isempty(found) ? ShownRow[] : [row(string("names ", join(name_text.(found), ", ")), "which a changed type reaches")]
 end
 
-# ------------------------------------------------------------------- the rows
+# ------------------------------------------------------------------ no run
 
-const DEFINITIONS_TAG = "D"
-const DEFINITION_ROW = "definition"
-const METHOD_REFS_ROW = "method"
-# The code of a method that could not be read.
-const UNREAD_METHOD_ROW = "unread method"
-
-handler_tag(::Definitions) = DEFINITIONS_TAG
-
-# The rows of what code reads, by index: `row` where it reads something, `unread` where it could not be read.
-function refs_rows(refs::Vector{Union{Nothing,Vector{QualifiedName}}}, row::String, unread::String)
-    out = Vector{String}[]
-    for (id, r) in enumerate(refs)
-        r === nothing ? push!(out, [unread, string(id)]) : isempty(r) || push!(out, [row, string(id), names_field(r)])
-    end
-    return out
-end
-
-function rows(::Definitions, d::DefinitionsRecord)
-    out = Vector{String}[[DEFINITION_ROW, string(Int(x.kind)), field(x.file), path_field(x.mod), field(String(x.name)),
-                          names_field(x.qualified), field(x.text)] for x in d.definitions]
-    append!(out, refs_rows(d.method_refs, METHOD_REFS_ROW, UNREAD_METHOD_ROW))
-    return out
-end
-
-function from_rows(::Definitions, rows::Vector{Vector{String}}, trace)
-    d = DefinitionsRecord(Definition[], Union{Nothing,Vector{QualifiedName}}[QualifiedName[] for _ in trace.methods])
-    for f in rows
-        if f[1] == DEFINITION_ROW
-            push!(d.definitions, Definition(DefinitionKind(parse(Int, f[2])), unfield(f[3]), read_path_field(f[4]),
-                Symbol(unfield(f[5])), unfield(f[7]), read_names_field(f[6])))
-        elseif f[1] == METHOD_REFS_ROW
-            d.method_refs[parse(Int, f[2])] = read_names_field(f[3])
-        elseif f[1] == UNREAD_METHOD_ROW
-            d.method_refs[parse(Int, f[2])] = nothing
-        end
-    end
-    return d
-end
+unrecorded(::Definitions, trace) =
+    DefinitionsRecord(Definition[], Union{Nothing,Vector{QualifiedName}}[QualifiedName[] for _ in trace.methods])
 
 # --------------------------------------------------------------- value refs
 
