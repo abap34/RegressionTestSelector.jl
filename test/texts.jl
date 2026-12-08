@@ -176,6 +176,23 @@ end
     @test R.read_type(reader, :(Core.TypeEgal{Core.Int64})) === Core.TypeEgal{Int}
 end
 
+@testitem "a number of a type that a literal does not tell is written as a call of its type" setup=[Package] begin
+    names = R.Names(R.Target(RegressionTestSelector))
+    reader = R.TypeReader(names)
+    for v in Any[Int8(-3), Int16(300), Int32(1), Int128(5), Int128(2)^100, -Int128(2)^100, typemin(Int128), Float16(0.1)]
+        ex = R.type_expr(names, Val{v})
+        @test Meta.isexpr(ex.args[2], :call, 2) && ex.args[2].args[1] == R.type_expr(names, typeof(v))
+        @test R.read_type(reader, ex) == Val{v}
+    end
+    # A literal tells the type of these.
+    for v in Any[0x03, 0xffff, UInt128(7), true, 'c', 1.5f0, 2.5, -7, typemax(Int64)]
+        ex = R.type_expr(names, Val{v})
+        @test ex.args[2] === v
+        @test R.read_type(reader, ex) == Val{v}
+    end
+end
+
+
 @testitem "a value of an immutable type that a macro left in code is in the digest by its fields" setup=[Package] begin
     names = R.Names(R.Target(RegressionTestSelector))
     m = Module(:Holder)

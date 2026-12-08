@@ -204,7 +204,7 @@ function value_expr(names::Names, @nospecialize(v))
     return unwritten(sprint(show, v))
 end
 
-widen_literal(v::Signed) = Int64(v) == v ? Int64(v) : Int128(v)
+widen_literal(v::Signed) = typemin(Int64) <= v <= typemax(Int64) ? Int64(v) : Int128(v)
 widen_literal(v::Float16) = Float64(v)
 
 """
