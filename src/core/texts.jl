@@ -150,11 +150,20 @@ function variable_expr(names::Names, v::TypeVar, name::Symbol, variables::Vector
     return Expr(:comparison, lower, :<:, name, :<:, upper)
 end
 
+# Whether the function `f` is the global of its name in its module, as
+# `show` asks before it writes a function by its name.  The name of a
+# subtype of `Function` (`struct Op <: Function end`) is the name of its type
+# (`nameof`), whose global is the type and not `f`.
+function named_function(f::Function)
+    mod, name = parentmodule(f), nameof(f)
+    return !made_up(name) && isdefinedglobal(mod, name) && getglobal(mod, name) === f
+end
+
 function datatype_expr(names::Names, D::DataType, variables::Vector{Pair{TypeVar,Symbol}})
     f = D <: Function && isdefined(D, :instance) ? D.instance : nothing
-    # A function that has a name: `typeof(f)`.
-    f === nothing || made_up(nameof(f)) || !isdefinedglobal(parentmodule(f), nameof(f)) ||
-        return Expr(:call, :typeof, global_expr(names, parentmodule(f), nameof(f)))
+    # A function that has a name: `typeof(f)`.  Another type of a function is
+    # written by its own name (`Op`).
+    f === nothing || !named_function(f) || return Expr(:call, :typeof, global_expr(names, parentmodule(f), nameof(f)))
     parameters = Any[type_expr(names, p, variables) for p in D.parameters]
     # `Tuple{}` has no parameters, and is not `Tuple`.
     D.name === Tuple.name && return Expr(:curly, :Tuple, parameters...)
@@ -174,15 +183,16 @@ end
 
 # A value as a parameter of a type: a literal, an expression of its own type
 # when a literal does not tell its type (`Core.Int32(1)`), a tuple of such, a
-# function, a module, or an instance of an enumeration by its name.  Another
-# value is a name that no module has (its `show`), which is read back as any.
+# function that is the global of its name (`named_function`), a module, or an
+# instance of an enumeration by its name.  Another value (`Op()`) is a name
+# that no module has (its `show`), which is read back as any.
 function value_expr(names::Names, @nospecialize(v))
     v isa UNTOLD_NUMBERS && return Expr(:call, global_expr(names, parentmodule(typeof(v)), nameof(typeof(v))), widen_literal(v))
     v isa Symbol && return QuoteNode(v)
     v isa Union{Int64,UInt8,UInt16,UInt32,UInt64,UInt128,Bool,Char,Float32,Float64} && return v
     v === nothing && return :nothing
     v isa Tuple && return Expr(:tuple, Any[value_expr(names, x) for x in v]...)
-    v isa Function && isdefined(typeof(v), :instance) && !made_up(nameof(v)) && return global_expr(names, parentmodule(v), nameof(v))
+    v isa Function && isdefined(typeof(v), :instance) && named_function(v) && return global_expr(names, parentmodule(v), nameof(v))
     v isa Module && return global_expr(names, parentmodule(v), nameof(v))
     v isa Enum && return global_expr(names, parentmodule(typeof(v)), Symbol(v))
     return Symbol(sprint(show, v))

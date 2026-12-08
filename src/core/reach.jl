@@ -180,7 +180,9 @@ function built(reader::TypeReader, @nospecialize(ex), variables::Vector{Pair{Sym
         callee = ex.args[1] === :typeof ? typeof : built(reader, ex.args[1], variables)
         value = built(reader, ex.args[2], variables)
         value isa NotBuilt && return value
-        callee === typeof && return typeof(value)
+        # `type_expr` writes `typeof(f)` only for a function `f`: a name that
+        # is another value here (a type) does not name the type of `f`.
+        callee === typeof && return value isa Function ? typeof(value) : NotBuilt()
         # A number of a type that a literal does not tell (`Core.Int32(1)`).
         callee isa DataType && callee <: Number && isprimitivetype(callee) && value isa Number && return callee(value)
         return NotBuilt()

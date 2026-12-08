@@ -452,3 +452,46 @@ end
         @test plan.scope == "all" && occursin("did not extend", plan.reason) && occursin("ndims", plan.reason)
     end
 end
+
+@noskip @testitem "a subtype of Function is written by the name of its type" setup=[Package, Processes] begin
+    # The name of a subtype of `Function` (`nameof`) is the name of its type,
+    # whose global is the type: `typeof` of it would read back as `DataType`.
+    mktempdir() do dir
+        pkg = fixture(dir, "CallablePkg", "struct Op <: Function end\nstruct ParametricOp{T} <: Function end", "")
+        code = """
+            using RegressionTestSelector, CallablePkg
+            const R = RegressionTestSelector
+            const C = CallablePkg
+            names = R.Names(R.Target(C))
+            reader = R.TypeReader(names)
+            exact = all(T -> R.read_type(reader, R.type_text(names, T)) == T,
+                Any[C.Op, Tuple{C.Op, Int}, C.ParametricOp{Int}, Tuple{C.ParametricOp{Int}, Int}])
+            # A value of such a type is written by its `show`, and read back as any value.
+            wider = Val{C.Op()} <: R.read_type(reader, R.type_text(names, Val{C.Op()}))
+            print(exact, " ", wider)
+            """
+        load_path = join([ROOT, pkg, "@stdlib"], Sys.iswindows() ? ';' : ':')
+        result = run_julia(`$(Base.julia_cmd()) --startup-file=no -e $code`, "JULIA_LOAD_PATH" => load_path)
+        @test result.ok && endswith(result.output, "true true")
+    end
+end
+
+@noskip @testitem "a method added to a subtype of Function takes over its calls" setup=[Package, Processes, Regressions] begin
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            struct Op <: Function end
+            (::Op)(x) = "generic"
+            use() = Op()(1)
+            """, "@test CasePkg.use() == \"generic\"")
+        check_regression(pkg, CASE_SOURCE, "use() = Op()(1)" => "(::Op)(x::Int) = \"int\"\nuse() = Op()(1)", [("regression", 0, 1, 0)])
+    end
+    mktempdir() do dir
+        pkg = case_package(dir, """
+            struct Op{T} <: Function end
+            (::Op{T})(x) where {T} = "generic"
+            use() = Op{Int}()(1)
+            """, "@test CasePkg.use() == \"generic\"")
+        check_regression(pkg, CASE_SOURCE, "use() = Op{Int}()(1)" => "(::Op{Int})(x::Int) = \"int\"\nuse() = Op{Int}()(1)",
+            [("regression", 0, 1, 0)])
+    end
+end

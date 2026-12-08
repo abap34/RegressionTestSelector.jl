@@ -1,6 +1,6 @@
 # The file of a recording (`TRACE_FILE`): its records, one per line, by tag.
 
-const TRACE_VERSION = "16"
+const TRACE_VERSION = "17"
 
 # How the records of the file of a recording begin; the records of a handler
 # begin with its own tag (`handler_tag`).

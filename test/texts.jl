@@ -97,6 +97,8 @@ end
     # `X` cannot be read.
     @test R.read_type(reader, "Tuple{Base.Val{Main.NoSuchType}, Core.Int64}") == Tuple{Val, Int}
     @test R.read_type(reader, "Tuple{Core.TypeEgal{Main.NoSuchType}, Core.Int64}") == Tuple{Type, Int}
+    # `typeof` of a name that is no function here does not name the type of a function.
+    @test R.read_type(reader, "Tuple{typeof(Core.Int64), Core.Int64}") == Tuple{Any, Int}
     egal = R.read_type(reader, "Core.TypeEgal{Core.Array{Main.NoSuchType, 1}}")
     @test Core.TypeEgal{Vector{Int}} <: egal && Type{Vector{Int}} <: egal
     @test typeintersect(egal, Type{Dict{Int,Int}}) === Union{}
