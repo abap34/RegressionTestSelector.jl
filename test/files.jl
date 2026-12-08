@@ -28,8 +28,10 @@ end
 end
 
 @testitem "the files that the test process follows" setup=[Package] begin
+    # The manifests of the version of Julia that runs the tests.
+    this = string("v", VERSION.major, ".", VERSION.minor)
     for path in ("src/A.jl", "src/sub/b.jl", "ext/AExt.jl", "ext/AExt/c.jl", "Project.toml", "Manifest.toml",
-        "JuliaProject.toml", "Manifest-v1.15.toml", "JuliaManifest-v1.15.toml", "test/Project.toml", "test/Manifest.toml")
+        "JuliaProject.toml", "Manifest-$this.toml", "JuliaManifest-$this.toml", "test/Project.toml", "test/Manifest.toml")
         @test R.followed_file(path)
     end
     for path in ("src/data.txt", "src/A.jl.orig", "test/runtests.jl", "test/data.csv", "deps/build.jl", "docs/make.jl",
