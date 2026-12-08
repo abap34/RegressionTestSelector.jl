@@ -18,14 +18,20 @@ end
 """
     write_trace(path, trace)
 
-Write `trace` to `path` (first to a temporary file, then renamed).
+Write `trace` to `path` (first to a temporary file, then renamed): a write
+that fails leaves what was at `path`, and no temporary file.
 """
 function write_trace(path::AbstractString, t::Trace)
     partial = path * ".partial"
-    open(partial, "w") do io
-        s = Serializer(io)
-        Serialization.writeheader(s)
-        foreach(x -> serialize(s, x), (TRACE_VERSION, t.assume, length(t.items), t))
+    try
+        open(partial, "w") do io
+            s = Serializer(io)
+            Serialization.writeheader(s)
+            foreach(x -> serialize(s, x), (TRACE_VERSION, t.assume, length(t.items), t))
+        end
+    catch
+        rm(partial; force=true)
+        rethrow()
     end
     mv(partial, path; force=true)
     return path

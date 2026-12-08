@@ -111,6 +111,20 @@ end
     end
 end
 
+@testitem "a recording that could not be written leaves the one before" setup=[Package] begin
+    item = R.RecordedItem("a", "t.jl", 1, false, R.Outcome(1, 0, 0, 0, 0.0), Int[], Int[], Int[], Int[], Symbol[], "",
+        R.unknown_names(R.ModulePath[]))
+    mktempdir() do dir
+        path = R.write_trace(joinpath(dir, "trace.jls"), R.Trace(; items=[item]))
+        # A running task cannot be written.
+        unwritable = R.Trace(; items=[item, item], records=(R.Exports() => current_task(),))
+        @test_throws "running Task" R.write_trace(path, unwritable)
+        @test R.trace_item_count(path) == 1
+        @test readdir(dir) == ["trace.jls"]
+    end
+end
+
+
 @testitem "the code of a test item is its snippets, then its body" setup=[Package] begin
     @test R.item_code(Dict(:A => "a = 1", :B => "b = 2"), [:B, :A], "body") == "b = 2\na = 1\nbody"
     @test R.item_code(Dict(:A => "a = 1"), [:A, :Missing], "body") == "a = 1\n\nbody"
